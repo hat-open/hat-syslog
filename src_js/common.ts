@@ -141,7 +141,7 @@ export type RemoteState = {
 export type State = {
     local: LocalState;
     remote: RemoteState | null;
-}
+};
 
 export type NavigateDirection = 'first' | 'previous' | 'next';
 
