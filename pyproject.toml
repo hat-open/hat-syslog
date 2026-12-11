@@ -33,7 +33,7 @@ run = [
     "hat-json ~=0.6.9",
     "hat-util ~=0.6.25",
 ]
-build = ["hat-doit ~=0.17.1"]
+build = ["hat-doit ~=0.17.3"]
 dev = [
     {include-group = "run"},
     {include-group = "build"},
@@ -42,7 +42,7 @@ dev = [
 ]
 
 [build-system]
-requires = ["hat-doit ~=0.17.1"]
+requires = ["hat-doit ~=0.17.3"]
 build-backend = "hat.doit.pep517"
 
 [tool.pytest.ini_options]
