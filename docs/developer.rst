@@ -84,4 +84,4 @@ Juggler JSON Schemas
     :language: yaml
 
 
-.. _Juggler communication: https://hat-juggler.hat-open.com
+.. _Juggler communication: https://hat-drivers.hat-open.com/juggler.html

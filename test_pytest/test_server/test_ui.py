@@ -5,8 +5,9 @@ import datetime
 import pytest
 
 from hat import aio
-from hat import juggler
 from hat import util
+from hat.drivers import juggler
+from hat.drivers import net
 
 from hat.syslog.server import common
 from hat.syslog.server import encoder
@@ -64,7 +65,7 @@ async def create_server(monkeypatch, port, backend):
 async def create_client(port):
 
     async def create_client():
-        return await juggler.connect(f'ws://127.0.0.1:{port}/ws')
+        return await juggler.connect(net.TcpAddress('127.0.0.1', port))
 
     return create_client
 

@@ -114,8 +114,8 @@ def task_static():
     """Copy static files"""
     return common.get_task_copy([(src_static_dir,
                                   ui_dir),
-                                 (node_modules_dir / '@hat-open/juggler',
-                                  ui_dir / 'script/@hat-open/juggler'),
+                                 (node_modules_dir / '@hat-open/drivers',
+                                  ui_dir / 'script/@hat-open/drivers'),
                                  (node_modules_dir / '@hat-open/renderer',
                                   ui_dir / 'script/@hat-open/renderer'),
                                  (node_modules_dir / '@hat-open/util',

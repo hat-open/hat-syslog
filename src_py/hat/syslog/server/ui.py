@@ -11,7 +11,8 @@ import aiohttp.web
 
 from hat import aio
 from hat import json
-from hat import juggler
+from hat.drivers import juggler
+from hat.drivers import net
 
 from hat.syslog.server import common
 from hat.syslog.server import encoder
@@ -49,8 +50,8 @@ async def create_web_server(addr: str,
         additional_routes = [aiohttp.web.get('/backup', srv._backup_handler)]
 
         url = urllib.parse.urlparse(addr)
-        srv._srv = await juggler.listen(host=url.hostname,
-                                        port=url.port,
+        srv._srv = await juggler.listen(addr=net.TcpAddress(url.hostname,
+                                                            url.port),
                                         connection_cb=srv._on_connection,
                                         request_cb=srv._on_request,
                                         static_dir=ui_path,

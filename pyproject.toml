@@ -1,6 +1,6 @@
 [project]
 name = "hat-syslog"
-version = "0.7.29"
+version = "0.7.30"
 description = "Hat Syslog"
 readme = "README.rst"
 requires-python = ">=3.10"
@@ -8,8 +8,8 @@ license = "Apache-2.0"
 dependencies = [
     "appdirs ~=1.4.4",
     "hat-aio ~=0.7.15",
+    "hat-drivers ~=0.10.16",
     "hat-json ~=0.6.9",
-    "hat-juggler ~=0.7.8",
     "hat-util ~=0.6.25",
 ]
 classifiers = [
@@ -29,8 +29,8 @@ Documentation = "http://hat-syslog.hat-open.com"
 run = [
     "appdirs ~=1.4.4",
     "hat-aio ~=0.7.15",
+    "hat-drivers ~=0.10.16",
     "hat-json ~=0.6.9",
-    "hat-juggler ~=0.7.8",
     "hat-util ~=0.6.25",
 ]
 build = ["hat-doit ~=0.17.1"]

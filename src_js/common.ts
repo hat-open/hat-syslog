@@ -1,4 +1,4 @@
-import * as juggler from '@hat-open/juggler';
+import * as juggler from '@hat-open/drivers/juggler';
 import * as u from '@hat-open/util';
 import r from '@hat-open/renderer';
 
