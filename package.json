@@ -3,11 +3,11 @@
   "dependencies": {
     "@hat-open/drivers": "^0.10.16",
     "@hat-open/renderer": "^0.6.4",
-    "@hat-open/util": "^0.6.16"
+    "@hat-open/util": "^0.6.21"
   },
   "devDependencies": {
     "@hat-open/doit": "^0.17.3",
     "eslint": "^10.17.0",
-    "typescript": "^5.6.2"
+    "typescript": "^6.0.3"
   }
 }

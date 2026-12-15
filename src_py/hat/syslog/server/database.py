@@ -1,10 +1,12 @@
 """Interface to SQLite database"""
 
+from collections.abc import Collection
 from pathlib import Path
 import logging
 import sqlite3
 
 from hat import aio
+from hat import json
 
 from hat.syslog.server import common
 
@@ -14,26 +16,36 @@ mlog: logging.Logger = logging.getLogger(__name__)
 
 
 async def create_database(path: Path,
-                          disable_journal: bool
-                          ) -> 'Database':
+                          timeout: float = 5) -> 'Database':
     """Create database"""
+    db = Database()
+    db._async_group = aio.Group()
+    db._executor = aio.Executor(1, log_exceptions=False)
+    db._conn = None
 
     async def close():
-        await executor(_ext_close, conn)
-        mlog.debug('database %s closed', path)
+        conn, db._conn = db._conn, None
+        try:
+            if conn:
+                await db._executor.spawn(_ext_close, conn)
+                mlog.debug('database %s closed', path)
 
-    executor = aio.create_executor(1)
-    conn = await executor(_ext_connect, path, disable_journal)
-    async_group = aio.Group()
-    async_group.spawn(aio.call_on_cancel, close)
+        finally:
+            await db._executor.async_close()
 
-    db = Database()
-    db._path = path
-    db._conn = conn
-    db._async_group = async_group
-    db._executor = executor
+    async def connect():
+        db._conn = await db._executor.spawn(_ext_connect, path, timeout)
 
-    mlog.debug('opened database %s', path)
+    db.async_group.spawn(aio.call_on_cancel, close)
+
+    try:
+        await aio.uncancellable(connect())
+
+    except BaseException:
+        await aio.uncancellable(db.async_close())
+        raise
+
+    mlog.debug('database %s opened', path)
     return db
 
 
@@ -46,203 +58,362 @@ class Database(aio.Resource):
 
     async def get_first_id(self) -> int | None:
         """Get first entry id"""
-        return await self._async_group.spawn(self._executor, _ext_fist_id,
-                                             self._conn)
+        if not self._conn:
+            raise ConnectionError('database closed')
+
+        return await self._executor.spawn(_ext_first_id, self._conn)
 
     async def get_last_id(self) -> int | None:
         """Get last entry id"""
-        return await self._async_group.spawn(self._executor, _ext_last_id,
-                                             self._conn)
+        if not self._conn:
+            raise ConnectionError('database closed')
 
-    async def add_msgs(self,
-                       msgs: list[tuple[float, common.Msg]]
-                       ) -> list[common.Entry]:
+        return await self._executor.spawn(_ext_last_id, self._conn)
+
+    async def add(self,
+                  msgs: Collection[tuple[common.Timestamp, common.Msg]]
+                  ) -> list[common.Entry]:
         """Add timestamped messages"""
-        columns = ['entry_timestamp', 'facility', 'severity', 'version',
-                   'msg_timestamp', 'hostname', 'app_name', 'procid', 'msgid',
-                   'data', 'msg']
-        values = [(entry_timestamp, msg.facility.value, msg.severity.value,
-                   msg.version, msg.timestamp, msg.hostname, msg.app_name,
-                   msg.procid, msg.msgid, msg.data, msg.msg)
-                  for entry_timestamp, msg in msgs]
-        entry_ids = await self._async_group.spawn(
-            self._executor, _ext_insert, self._conn, columns, values)
+        if not self._conn:
+            raise ConnectionError('database closed')
 
-        entries = [
-            common.Entry(id=entry_id,
-                         timestamp=entry_timestamp,
-                         msg=msg)
-            for entry_id, (entry_timestamp, msg) in zip(entry_ids, msgs)]
+        if not msgs:
+            return []
+
+        entries = await self._executor.spawn(_ext_add, self._conn, msgs)
 
         mlog.debug("messages added to database (message count: %s)",
                    len(entries))
         return entries
 
-    async def add_entries(self, entries: list[common.Entry]):
-        """Add entries"""
-        columns = ['rowid', 'entry_timestamp', 'facility', 'severity',
-                   'version', 'msg_timestamp', 'hostname', 'app_name',
-                   'procid', 'msgid', 'data', 'msg']
-        values = [(entry.id, entry.timestamp, entry.msg.facility.value,
-                   entry.msg.severity.value, entry.msg.version,
-                   entry.msg.timestamp, entry.msg.hostname, entry.msg.app_name,
-                   entry.msg.procid, entry.msg.msgid, entry.msg.data,
-                   entry.msg.msg)
-                  for entry in entries]
-        entry_ids = await self._async_group.spawn(
-            self._executor, _ext_insert, self._conn, columns, values)
-        mlog.debug("entries added to database (entry count: %s)",
-                   len(entry_ids))
-
     async def query(self,
                     filter: common.Filter
                     ) -> list[common.Entry]:
         """Query entries that satisfy filter"""
-        conditions = []
-        args = {}
-        if filter.last_id is not None:
-            conditions.append('rowid <= :last_id')
-            args['last_id'] = filter.last_id
-        if filter.entry_timestamp_from is not None:
-            conditions.append('entry_timestamp >= :entry_timestamp_from')
-            args['entry_timestamp_from'] = filter.entry_timestamp_from
-        if filter.entry_timestamp_to is not None:
-            conditions.append('entry_timestamp <= :entry_timestamp_to')
-            args['entry_timestamp_to'] = filter.entry_timestamp_to
-        if filter.facility:
-            conditions.append('facility = :facility')
-            args['facility'] = filter.facility.value
-        if filter.severity:
-            conditions.append('severity = :severity')
-            args['severity'] = filter.severity.value
-        if filter.hostname:
-            conditions.append('hostname LIKE :hostname')
-            args['hostname'] = f'%{filter.hostname}%'
-        if filter.app_name:
-            conditions.append('app_name LIKE :app_name')
-            args['app_name'] = f'%{filter.app_name}%'
-        if filter.procid:
-            conditions.append('procid LIKE :procid')
-            args['procid'] = f'%{filter.procid}%'
-        if filter.msgid:
-            conditions.append('msgid LIKE :msgid')
-            args['msgid'] = f'%{filter.msgid}%'
-        if filter.msg:
-            conditions.append('msg LIKE :msg')
-            args['msg'] = f'%{filter.msg}%'
+        if not self._conn:
+            raise ConnectionError('database closed')
 
-        result = await self._async_group.spawn(
-            self._executor, _ext_query, self._conn, conditions, args,
-            filter.max_results)
-
-        entries = [common.Entry(
-                    id=row['rowid'],
-                    timestamp=row['entry_timestamp'],
-                    msg=common.Msg(facility=common.Facility(row['facility']),
-                                   severity=common.Severity(row['severity']),
-                                   version=row['version'],
-                                   timestamp=row['msg_timestamp'],
-                                   hostname=row['hostname'],
-                                   app_name=row['app_name'],
-                                   procid=row['procid'],
-                                   msgid=row['msgid'],
-                                   data=row['data'],
-                                   msg=row['msg']))
-                   for row in result]
+        entries = await self._executor.spawn(_ext_query, self._conn, filter)
 
         mlog.debug("query resulted with %s entries", len(entries))
         return entries
 
-    async def delete(self, first_id: int):
-        """Delete entries prior to first_id"""
-        entry_count = await self._async_group.spawn(
-            self._executor, _ext_delete, self._conn, first_id)
-        mlog.debug("deleted %s entries", entry_count)
+    async def delete(self,
+                     first_id: int,
+                     archive_path: Path | None = None):
+        """Delete entries prior to first_id
+
+        If `archive_path` is set, deleted entries are also added to archive
+        database at `archive_path` (database is created if it doesn't exist).
+
+        """
+        if not self._conn:
+            raise ConnectionError('database closed')
+
+        count = await self._executor.spawn(_ext_delete, self._conn, first_id,
+                                           archive_path)
+
+        if count:
+            mlog.debug("deleted %s entries", count)
 
 
-_db_columns = [['entry_timestamp', 'REAL'],
-               ['facility', 'INTEGER'],
-               ['severity', 'INTEGER'],
-               ['version', 'INTEGER'],
-               ['msg_timestamp', 'REAL'],
-               ['hostname', 'TEXT'],
-               ['app_name', 'TEXT'],
-               ['procid', 'TEXT'],
-               ['msgid', 'TEXT'],
-               ['data', 'TEXT'],
-               ['msg', 'TEXT']]
+_db_column_name_types = (('entry_timestamp', 'REAL'),
+                         ('facility', 'INTEGER'),
+                         ('severity', 'INTEGER'),
+                         ('version', 'INTEGER'),
+                         ('msg_timestamp', 'REAL'),
+                         ('hostname', 'TEXT'),
+                         ('app_name', 'TEXT'),
+                         ('procid', 'TEXT'),
+                         ('msgid', 'TEXT'),
+                         ('data', 'TEXT'),
+                         ('msg', 'TEXT'))
 
-_db_query_columns = ['rowid'] + [name for name, _ in _db_columns]
+_db_column_names = tuple(name for name, _ in _db_column_name_types)
 
-_db_structure = f"""
-    CREATE TABLE IF NOT EXISTS log (
-        {', '.join(col_name + ' ' + col_type
-                   for col_name, col_type in _db_columns)}
-    );
-    CREATE INDEX IF NOT EXISTS log_entry_timestamp_index ON log (
-        entry_timestamp DESC)
-    """
+_db_all_column_names = ('rowid', *_db_column_names)
+
+_like_escape = '\\'
 
 
-def _ext_connect(path, disable_journal):
+def _encode_data(data: common.Data | None) -> str | None:
+    return json.encode(data) if data else None
+
+
+def _decode_data(data_str: str | None) -> common.Data | None:
+    return json.decode(data_str) if data_str else None
+
+
+def _like_pattern(value: str) -> str:
+    value = (value.replace(_like_escape, _like_escape * 2)
+                  .replace('%', _like_escape + '%')
+                  .replace('_', _like_escape + '_'))
+    return f'%{value}%'
+
+
+def _ext_connect(path: Path, timeout: float) -> sqlite3.Connection:
     path.parent.mkdir(exist_ok=True, parents=True)
-    conn = sqlite3.connect(f'file:{path}?nolock=1',
-                           uri=True,
-                           isolation_level=None,
-                           detect_types=sqlite3.PARSE_DECLTYPES)
+    conn = sqlite3.connect(path,
+                           timeout=timeout,
+                           isolation_level=None)
+
     try:
-        conn.executescript(
-            ('PRAGMA journal_mode = OFF;\n' if disable_journal else '') +
-            _db_structure)
+        _ext_init_connection(conn)
+        _ext_init_log(conn)
+        _ext_init_meta(conn)
+
     except Exception:
         conn.close()
         raise
+
     return conn
 
 
-def _ext_close(conn):
+def _ext_close(conn: sqlite3.Connection):
     conn.close()
 
 
-def _ext_fist_id(conn):
+def _ext_init_connection(conn: sqlite3.Connection):
+    conn.execute('PRAGMA locking_mode = EXCLUSIVE')
+
+    c = conn.execute('PRAGMA journal_mode = WAL')
+    journal_mode = c.fetchone()[0]
+
+    synchronous = 'NORMAL' if journal_mode == 'wal' else 'FULL'
+    conn.execute(f'PRAGMA synchronous = {synchronous}')
+
+
+def _ext_init_log(conn: sqlite3.Connection, schema: str = 'main'):
+    columns_sql = ', '.join(f'{col_name} {col_type}'
+                            for col_name, col_type in _db_column_name_types)
+    conn.execute(f'CREATE TABLE IF NOT EXISTS {schema}.log ({columns_sql})')
+
+    c = conn.execute(f'PRAGMA {schema}.table_info(log)')
+    column_name_types = tuple((name, col_type)
+                              for _, name, col_type, *_ in c.fetchall())
+    if column_name_types != _db_column_name_types:
+        raise Exception('invalid database structure')
+
+    conn.execute(f'CREATE INDEX IF NOT EXISTS '
+                 f'{schema}.log_entry_timestamp_index '
+                 f'ON log (entry_timestamp DESC)')
+
+
+def _ext_init_meta(conn: sqlite3.Connection):
+    conn.execute('CREATE TABLE IF NOT EXISTS meta (unordered_id INTEGER)')
+
+    c = conn.execute('SELECT unordered_id FROM meta')
+    if c.fetchone() is None:
+        unordered_id = _ext_last_unordered_id(conn, None)
+        conn.execute('INSERT INTO meta (unordered_id) VALUES (?)',
+                     (unordered_id, ))
+
+
+def _ext_first_id(conn: sqlite3.Connection) -> int | None:
     c = conn.execute("SELECT MIN(rowid) FROM log")
-    result = c.fetchall()
-    return result[0][0] if result else None
+    return c.fetchone()[0]
 
 
-def _ext_last_id(conn):
+def _ext_last_id(conn: sqlite3.Connection) -> int | None:
     c = conn.execute("SELECT MAX(rowid) FROM log")
-    result = c.fetchall()
-    return result[0][0] if result else None
+    return c.fetchone()[0]
 
 
-def _ext_delete(conn, first_id):
-    cmd = "DELETE FROM log"
-    if first_id is not None:
-        cmd += " WHERE rowid < :first_id"
-    c = conn.execute(cmd, {'first_id': first_id})
+def _ext_is_ordered(conn: sqlite3.Connection) -> bool:
+    c = conn.execute(
+        "SELECT NOT EXISTS (SELECT 1 FROM log "
+        "                   WHERE rowid < (SELECT unordered_id FROM meta))")
+    return bool(c.fetchone()[0])
+
+
+def _ext_last_unordered_id(conn: sqlite3.Connection,
+                           first_id: int | None
+                           ) -> int | None:
+    c = conn.execute(
+        "SELECT MAX(id) "
+        "FROM (SELECT rowid AS id, "
+        "             entry_timestamp AS t, "
+        "             LAG(entry_timestamp) OVER (ORDER BY rowid) AS prev_t "
+        "      FROM log "
+        "      WHERE rowid >= COALESCE(:first_id, "
+        "                              (SELECT MIN(rowid) FROM log))) "
+        "WHERE t < prev_t",
+        {'first_id': first_id})
+    return c.fetchone()[0]
+
+
+def _ext_delete(conn: sqlite3.Connection,
+                first_id: int,
+                archive_path: Path | None
+                ) -> int:
+    if archive_path is not None:
+        conn.execute("ATTACH DATABASE ? AS archive", (str(archive_path), ))
+
+    try:
+        conn.execute("BEGIN")
+        try:
+            if archive_path is not None:
+                _ext_init_log(conn, 'archive')
+
+                conn.execute(f"INSERT INTO archive.log "
+                             f"({', '.join(_db_all_column_names)}) "
+                             f"SELECT {', '.join(_db_all_column_names)} "
+                             f"FROM main.log "
+                             f"WHERE rowid < ?",
+                             (first_id, ))
+
+                conn.execute("DROP TABLE IF EXISTS archive.meta")
+
+            c = conn.execute("DELETE FROM main.log WHERE rowid < ?",
+                             (first_id, ))
+
+            conn.execute("UPDATE main.meta SET unordered_id = NULL "
+                         "WHERE NOT EXISTS (SELECT 1 FROM main.log)")
+
+            conn.execute("COMMIT")
+
+        except Exception:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+
+            raise
+
+    finally:
+        if archive_path is not None:
+            conn.execute("DETACH DATABASE archive")
+
     return c.rowcount
 
 
-def _ext_insert(conn, columns, values):
-    c = conn.executemany(f"INSERT INTO log ({', '.join(columns)}) "
-                         f"VALUES ({', '.join('?' * len(columns))})", values)
-    rowcount = c.rowcount
-    if rowcount < 1:
-        return []
-    last_id = _ext_last_id(conn)
-    return range(last_id - rowcount + 1, last_id + 1)
+def _ext_add(conn: sqlite3.Connection,
+             msgs: Collection[tuple[common.Timestamp, common.Msg]]
+             ) -> list[common.Entry]:
+    rows = ((entry_timestamp,
+             msg.facility.value,
+             msg.severity.value,
+             msg.version,
+             msg.timestamp,
+             msg.hostname,
+             msg.app_name,
+             msg.procid,
+             msg.msgid,
+             _encode_data(msg.data),
+             msg.msg)
+            for entry_timestamp, msg in msgs)
+
+    conn.execute("BEGIN")
+    try:
+        last_id = _ext_last_id(conn)
+        conn.executemany(f"INSERT INTO log ({', '.join(_db_column_names)}) "
+                         f"VALUES ({', '.join('?' * len(_db_column_names))})",
+                         rows)
+
+        unordered_id = _ext_last_unordered_id(conn, last_id)
+        if unordered_id is not None:
+            conn.execute("UPDATE meta SET unordered_id = ?", (unordered_id, ))
+
+        conn.execute("COMMIT")
+
+    except Exception:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+
+        raise
+
+    first_id = last_id + 1 if last_id is not None else 1
+
+    return [common.Entry(id=entry_id,
+                         timestamp=entry_timestamp,
+                         msg=msg)
+            for entry_id, (entry_timestamp, msg) in enumerate(msgs, first_id)]
 
 
-def _ext_query(conn, conditions, args, max_results):
-    c = conn.execute(
-        ' '.join([
-            "SELECT rowid, *",
-            "FROM log",
-            ('WHERE ' + ' AND '.join(conditions) if conditions else ''),
-            "ORDER BY rowid DESC",
-            ("LIMIT :max_results" if max_results is not None else '')]),
-        dict(args, max_results=max_results))
-    result = c.fetchall()
-    return [{k: v for k, v in zip(_db_query_columns, i)}
-            for i in result]
+def _ext_query(conn: sqlite3.Connection,
+               filter: common.Filter
+               ) -> list[common.Entry]:
+    ordered = _ext_is_ordered(conn)
+    conditions = []
+    args = {}
+
+    if filter.last_id is not None:
+        conditions.append('rowid <= :last_id')
+        args['last_id'] = filter.last_id
+
+    if filter.entry_timestamp_from is not None:
+        conditions.append('entry_timestamp >= :entry_timestamp_from')
+        args['entry_timestamp_from'] = filter.entry_timestamp_from
+
+        if ordered:
+            conditions.append(
+                'rowid >= (SELECT MIN(rowid) FROM log '
+                '          WHERE entry_timestamp = '
+                '                (SELECT MIN(entry_timestamp) FROM log '
+                '                 WHERE entry_timestamp >= '
+                '                       :entry_timestamp_from))')
+
+    if filter.entry_timestamp_to is not None:
+        conditions.append('entry_timestamp <= :entry_timestamp_to')
+        args['entry_timestamp_to'] = filter.entry_timestamp_to
+
+        if ordered:
+            conditions.append(
+                'rowid <= (SELECT MAX(rowid) FROM log '
+                '          WHERE entry_timestamp = '
+                '                (SELECT MAX(entry_timestamp) FROM log '
+                '                 WHERE entry_timestamp <= '
+                '                       :entry_timestamp_to))')
+
+    for name in ['facility', 'severity']:
+        value = getattr(filter, name)
+        if value is None:
+            continue
+
+        conditions.append(f'{name} = :{name}')
+        args[name] = value.value
+
+    for name in ['hostname', 'app_name', 'procid', 'msgid', 'msg']:
+        value = getattr(filter, name)
+        if value is None:
+            continue
+
+        conditions.append(f"{name} LIKE :{name} ESCAPE '{_like_escape}'")
+        args[name] = _like_pattern(value)
+
+    cmd = f"SELECT {', '.join(_db_all_column_names)} FROM log"
+
+    if conditions:
+        cmd += ' WHERE ' + ' AND '.join(conditions)
+
+    cmd += ' ORDER BY rowid DESC'
+
+    if filter.max_results is not None:
+        cmd += ' LIMIT :max_results'
+        args['max_results'] = filter.max_results
+
+    c = conn.execute(cmd, args)
+
+    return [
+        common.Entry(id=entry_id,
+                     timestamp=entry_timestamp,
+                     msg=common.Msg(facility=common.Facility(facility),
+                                    severity=common.Severity(severity),
+                                    version=version,
+                                    timestamp=msg_timestamp,
+                                    hostname=hostname,
+                                    app_name=app_name,
+                                    procid=procid,
+                                    msgid=msgid,
+                                    data=_decode_data(data),
+                                    msg=msg))
+        for (entry_id,
+             entry_timestamp,
+             facility,
+             severity,
+             version,
+             msg_timestamp,
+             hostname,
+             app_name,
+             procid,
+             msgid,
+             data,
+             msg) in c]

@@ -1,11 +1,11 @@
 """Web server implementation"""
 
-import asyncio
 import contextlib
-import importlib
-import itertools
+import importlib.resources
 import logging
-import urllib
+import string
+import typing
+import urllib.parse
 
 import aiohttp.web
 
@@ -22,24 +22,18 @@ import hat.syslog.server.backend
 mlog: logging.Logger = logging.getLogger(__name__)
 """Module logger"""
 
-max_results_limit: int = 200
-"""Max results limit"""
-
-autoflush_delay: float = 0.2
-"""Juggler autoflush delay"""
-
-default_filter = common.Filter(max_results=max_results_limit)
-"""Default filter"""
-
 
 async def create_web_server(addr: str,
-                            backend: hat.syslog.server.backend.Backend
+                            backend: hat.syslog.server.backend.Backend,
+                            *,
+                            max_results_limit: int = 200,
+                            autoflush_delay: float = 0.2
                             ) -> 'WebServer':
     """Create web server"""
     srv = WebServer()
     srv._backend = backend
-    srv._locks = {}
-    srv._filters = {}
+    srv._max_results_limit = max_results_limit
+    srv._conns = {}
 
     exit_stack = contextlib.ExitStack()
     try:
@@ -47,27 +41,21 @@ async def create_web_server(addr: str,
             importlib.resources.as_file(
                 importlib.resources.files(__package__) / 'ui'))
 
-        additional_routes = [aiohttp.web.get('/backup', srv._backup_handler)]
-
         url = urllib.parse.urlparse(addr)
-        srv._srv = await juggler.listen(addr=net.TcpAddress(url.hostname,
-                                                            url.port),
-                                        connection_cb=srv._on_connection,
-                                        request_cb=srv._on_request,
-                                        static_dir=ui_path,
-                                        autoflush_delay=autoflush_delay,
-                                        additional_routes=additional_routes)
-
-        try:
-            srv.async_group.spawn(aio.call_on_cancel, exit_stack.close)
-
-        except BaseException:
-            await aio.uncancellable(srv.async_close())
-            raise
+        srv._srv = await juggler.listen(
+            addr=net.TcpAddress(url.hostname, url.port),
+            connection_cb=srv._on_connection,
+            request_cb=srv._on_request,
+            static_dir=ui_path,
+            autoflush_delay=autoflush_delay,
+            additional_routes=[aiohttp.web.get('/backup',
+                                               srv._backup_handler)])
 
     except BaseException:
         exit_stack.close()
         raise
+
+    srv.async_group.spawn(aio.call_on_cancel, exit_stack.close)
 
     mlog.debug("web server listening on %s", addr)
     return srv
@@ -80,165 +68,187 @@ class WebServer(aio.Resource):
         """Async group"""
         return self._srv.async_group
 
-    async def _on_connection(self, conn):
-        try:
-            mlog.debug("new connection")
+    def notify_entries(self, entries: list[common.Entry]):
+        event = _EntriesEvent(entries=entries)
 
-            self._locks[conn] = asyncio.Lock()
-            self._filters[conn] = default_filter
+        for connection in self._conns.values():
+            connection.notify_event(event)
 
-            change_queue = aio.Queue()
-            with self._backend.register_change_cb(change_queue.put_nowait):
-                async with self._locks[conn]:
-                    prev_filter = self._filters[conn]
-                    prev_filter_json = encoder.filter_to_json(prev_filter)
+    def notify_delete(self):
+        event = _DeleteEvent()
 
-                    entries = await self._backend.query(prev_filter)
-                    entries_json = [encoder.entry_to_json(entry)
-                                    for entry in entries]
+        for connection in self._conns.values():
+            connection.notify_event(event)
 
-                    conn.state.set([], {'filter': prev_filter_json,
-                                        'entries': entries_json,
-                                        'first_id': self._backend.first_id,
-                                        'last_id': self._backend.last_id})
+    def _on_connection(self, conn: juggler.Connection):
+        mlog.debug("new connection")
 
-                while True:
-                    entries = await change_queue.get()
+        connection = _Connection(conn=conn,
+                                 backend=self._backend,
+                                 max_results_limit=self._max_results_limit)
 
-                    async with self._locks[conn]:
-                        prev_filter = self._filters[conn]
-                        prev_filter_json = conn.state.get('filter')
-                        prev_entries_json = conn.state.get('entries')
+        connection.async_group.spawn(aio.call_on_cancel, self._conns.pop, conn)
+        self._conns[conn] = connection
 
-                        previous_id = (prev_entries_json[0]['id']
-                                       if prev_entries_json else 0)
-                        entries = (entry for entry in entries
-                                   if entry.id > previous_id)
-                        entries = _filter_entries(prev_filter, entries)
-                        entries_json = [encoder.entry_to_json(entry)
-                                        for entry in entries]
-
-                        if entries_json:
-                            new_entries_json = itertools.chain(
-                                entries_json, prev_entries_json)
-                            new_entries_json = itertools.islice(
-                                new_entries_json, prev_filter.max_results)
-                            new_entries_json = list(new_entries_json)
-
-                        else:
-                            new_entries_json = prev_entries_json
-
-                        conn.state.set([], {'filter': prev_filter_json,
-                                            'entries': new_entries_json,
-                                            'first_id': self._backend.first_id,
-                                            'last_id': self._backend.last_id})
-
-        except Exception as e:
-            mlog.error("connection error: %s", e, exc_info=e)
-
-        finally:
-            mlog.debug("closing connection")
-            conn.close()
-            self._locks.pop(conn)
-            self._filters.pop(conn)
-
-    async def _on_request(self, conn, name, data):
+    def _on_request(self,
+                    conn: juggler.Connection,
+                    name: str,
+                    data: json.Data):
         if name != 'filter':
             raise Exception('invalid request name')
 
-        new_filter = encoder.filter_from_json(data)
-        new_filter = _sanitize_filter(new_filter)
+        flt = encoder.filter_from_json(data)
+        if (flt.max_results is None or
+                flt.max_results > self._max_results_limit):
+            flt = flt._replace(max_results=self._max_results_limit)
 
-        async with self._locks[conn]:
-            prev_filter = self._filters[conn]
-            if new_filter == prev_filter:
-                return
+        self._conns[conn].notify_event(_FilterEvent(filter=flt))
 
-            mlog.debug('setting new filter: %s', new_filter)
-            new_filter_json = encoder.filter_to_json(new_filter)
-
-            entries = await self._backend.query(new_filter)
-            entries_json = [encoder.entry_to_json(entry) for entry in entries]
-
-            self._filters[conn] = new_filter
-            conn.state.set([], {'filter': new_filter_json,
-                                'entries': entries_json,
-                                'first_id': self._backend.first_id,
-                                'last_id': self._backend.last_id})
-
-    async def _backup_handler(self, request):
+    async def _backup_handler(self,
+                              request: aiohttp.web.Request
+                              ) -> aiohttp.web.StreamResponse:
         response = aiohttp.web.StreamResponse()
         response.content_type = 'application/octet-stream'
         await response.prepare(request)
 
-        max_results = 256
-        last_id = None
+        flt = common.Filter(max_results=256)
 
         while True:
-            entries = await self._backend.query(
-                common.Filter(max_results=max_results,
-                              last_id=last_id))
+            entries = await self._backend.query(flt)
             if not entries:
                 break
 
-            for entry in entries:
-                entry_json = encoder.entry_to_json(entry)
-                entry_str = json.encode(entry_json)
-                entry_bytes = entry_str.encode('utf-8')
+            data = ''.join(json.encode(encoder.entry_to_json(entry)) + '\n'
+                           for entry in entries)
+            await response.write(data.encode('utf-8'))
 
-                await response.write(entry_bytes + b'\n')
-
-                last_id = entry.id - 1
-                await asyncio.sleep(0)
+            flt = flt._replace(last_id=entries[-1].id - 1)
 
         await response.write_eof()
 
         return response
 
 
-def _sanitize_filter(f):
-    if f.max_results is None or f.max_results > max_results_limit:
-        f = f._replace(max_results=max_results_limit)
-
-    return f
+class _FilterEvent(typing.NamedTuple):
+    filter: common.Filter
 
 
-def _filter_entries(f, entries):
-    for i in entries:
-        if f.last_id is not None and i.id > f.last_id:
-            continue
-
-        if (f.entry_timestamp_from is not None
-                and i.timestamp < f.entry_timestamp_from):
-            continue
-
-        if (f.entry_timestamp_to is not None
-                and i.timestamp > f.entry_timestamp_to):
-            continue
-
-        if f.facility is not None and i.msg.facility != f.facility:
-            continue
-
-        if f.severity is not None and i.msg.severity != f.severity:
-            continue
-
-        if not _match_str_filter(f.hostname, i.msg.hostname):
-            continue
-
-        if not _match_str_filter(f.app_name, i.msg.app_name):
-            continue
-
-        if not _match_str_filter(f.procid, i.msg.procid):
-            continue
-
-        if not _match_str_filter(f.msgid, i.msg.msgid):
-            continue
-
-        if not _match_str_filter(f.msg, i.msg.msg):
-            continue
-
-        yield i
+class _EntriesEvent(typing.NamedTuple):
+    entries: list[common.Entry]
 
 
-def _match_str_filter(f, value):
-    return not f or f in value
+class _DeleteEvent(typing.NamedTuple):
+    pass
+
+
+_Event: typing.TypeAlias = _FilterEvent | _EntriesEvent | _DeleteEvent
+
+
+class _Connection(aio.Resource):
+
+    def __init__(self,
+                 conn: juggler.Connection,
+                 backend: hat.syslog.server.backend.Backend,
+                 max_results_limit: int):
+        self._conn = conn
+        self._backend = backend
+        self._filter = common.Filter(max_results=max_results_limit)
+        self._event_queue = aio.Queue()
+
+        self._event_queue.put_nowait(_FilterEvent(filter=self._filter))
+
+        self.async_group.spawn(self._event_loop)
+
+    @property
+    def async_group(self) -> aio.Group:
+        return self._conn.async_group
+
+    def notify_event(self, event: _Event):
+        self._event_queue.put_nowait(event)
+
+    async def _event_loop(self):
+        try:
+            while True:
+                event = await self._event_queue.get()
+                await self._process_event(event)
+
+        except Exception as e:
+            mlog.error("connection error: %s", e, exc_info=e)
+
+        finally:
+            mlog.debug("closing connection")
+            self.close()
+
+    async def _process_event(self, event: _Event):
+        if isinstance(event, (_FilterEvent, _DeleteEvent)):
+            if isinstance(event, _FilterEvent):
+                mlog.debug('setting new filter: %s', event.filter)
+                self._filter = event.filter
+
+            entries = await self._backend.query(self._filter)
+            entries_json = [encoder.entry_to_json(entry) for entry in entries]
+
+        elif isinstance(event, _EntriesEvent):
+            prev_entries_json = self._conn.state.get('entries')
+            last_entry_id = (prev_entries_json[0]['id']
+                             if prev_entries_json else 0)
+            new_entries_json = [encoder.entry_to_json(entry)
+                                for entry in event.entries
+                                if entry.id > last_entry_id and
+                                _match_filter(self._filter, entry)]
+            entries_json = (new_entries_json +
+                            prev_entries_json)[:self._filter.max_results]
+
+        else:
+            raise TypeError('unsupported event type')
+
+        state = {'filter': encoder.filter_to_json(self._filter),
+                 'entries': entries_json}
+
+        if self._backend.first_id is not None:
+            state['first_id'] = self._backend.first_id
+
+        if self._backend.last_id is not None:
+            state['last_id'] = self._backend.last_id
+
+        self._conn.state.set([], state)
+
+
+def _match_filter(flt: common.Filter, entry: common.Entry) -> bool:
+    if flt.last_id is not None and entry.id > flt.last_id:
+        return False
+
+    if (flt.entry_timestamp_from is not None and
+            entry.timestamp < flt.entry_timestamp_from):
+        return False
+
+    if (flt.entry_timestamp_to is not None and
+            entry.timestamp > flt.entry_timestamp_to):
+        return False
+
+    if flt.facility is not None and entry.msg.facility != flt.facility:
+        return False
+
+    if flt.severity is not None and entry.msg.severity != flt.severity:
+        return False
+
+    return (_match_str_filter(flt.hostname, entry.msg.hostname) and
+            _match_str_filter(flt.app_name, entry.msg.app_name) and
+            _match_str_filter(flt.procid, entry.msg.procid) and
+            _match_str_filter(flt.msgid, entry.msg.msgid) and
+            _match_str_filter(flt.msg, entry.msg.msg))
+
+
+def _match_str_filter(value_filter: str | None, value: str | None) -> bool:
+    if value_filter is None:
+        return True
+
+    if value is None:
+        return False
+
+    return (value_filter.translate(_ascii_lower_table) in
+            value.translate(_ascii_lower_table))
+
+
+_ascii_lower_table = str.maketrans(string.ascii_uppercase,
+                                   string.ascii_lowercase)

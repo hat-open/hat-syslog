@@ -109,7 +109,7 @@ function contentVt(): u.VNode {
     const entries = state.local.selectedEntries;
 
     return ['div.content', entries.map(entry => {
-        const data = (entry.msg.data ? decodeJson(entry.msg.data) : null);
+        const data = entry.msg.data ?? null;
         const hatLocation = getHatLocation(u.get('hat@1', data));
         const hatExcInfo = u.get(['hat@1', 'exc_info'], data);
         const hatMeta = u.get(['hat@1', 'meta'], data);
@@ -191,12 +191,7 @@ async function writeClipboard(text: string) {
 
 function encodeEntries(entries: common.Entry[]): string {
     const data = entries.map(entry => u.pipe(
-        u.set(['msg', 'data_raw'], entry.msg.data),
         u.change(['msg', 'data'], data => {
-            if (!u.isString(data))
-                return data;
-
-            data = decodeJson(data);
             if (!u.isObject(data))
                 return data;
 
@@ -248,7 +243,11 @@ function getHatLocation(hatData: u.JData): string | null {
     const funcName = u.get('funcName', hatData);
     const lineno = u.get('lineno', hatData);
 
-    return `${name}.${funcName}:${lineno}`;
+    const location = [name, funcName].filter(i => i != null).join('.');
+    if (lineno == null)
+        return location || null;
+
+    return `${location}:${lineno}`;
 }
 
 

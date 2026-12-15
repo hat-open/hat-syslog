@@ -249,12 +249,12 @@ function filterTimestampVt(): u.VNode {
     return ['div.timestamps',
         datetimePickerVt(
             'From',
-            filter.entry_timestamp_from,
+            filter.entry_timestamp_from ?? null,
             common.setFilterValue('entry_timestamp_from')
         ),
         datetimePickerVt(
             'To',
-            filter.entry_timestamp_to,
+            filter.entry_timestamp_to ?? null,
             common.setFilterValue('entry_timestamp_to')
         )
     ];
@@ -344,6 +344,9 @@ function valueToString(type: common.ColumnType, value: u.JData): string {
 
     } else if (type == 'timestamp' && u.isNumber(value)) {
         return u.timestampToLocalString(value);
+
+    } else if (type == 'json' && value != null) {
+        return JSON.stringify(value);
     }
 
     return '';
