@@ -1,18 +1,21 @@
-.. |syslog-server-video| replace:: https://user-images.githubusercontent.com/26526989/237474681-83b9d74a-f95d-4032-a279-12252d052bc9.mp4
+.. |syslog-server-video| image:: https://hat-syslog.hat-open.com/_images/syslog_server.png
+    :alt: Syslog Server web UI (click to play demo video)
+    :target: https://hat-syslog.hat-open.com/_static/syslog_server.mp4
 
 .. _Syslog Server: https://hat-syslog.hat-open.com/server.html
 .. _Syslog Handler: https://hat-syslog.hat-open.com/handler.html
 .. _Syslog Generator: https://hat-syslog.hat-open.com/generator.html
 
+.. docs-include-start
+
 .. _online documentation: https://hat-syslog.hat-open.com
 .. _git repository: https://github.com/hat-open/hat-syslog.git
 
-.. _RFC 5425: https://tools.ietf.org/html/rfc5425
-.. _RFC 5426: https://tools.ietf.org/html/rfc5426
-.. _RFC 6587: https://tools.ietf.org/html/rfc6587
+.. _RFC 5424: https://www.rfc-editor.org/info/rfc5424/
+.. _RFC 5425: https://www.rfc-editor.org/info/rfc5425/
+.. _RFC 5426: https://www.rfc-editor.org/info/rfc5426/
+.. _RFC 6587: https://www.rfc-editor.org/info/rfc6587/
 
-.. _AUR package: https://aur.archlinux.org/packages/hat-syslog
-.. _GitHub releases: https://github.com/hat-open/hat-syslog/releases
 .. _PyPI project: https://pypi.org/project/hat-syslog
 .. _Docker image: https://hub.docker.com/r/bozokopic/hat-syslog
 
@@ -32,7 +35,7 @@ About
 -----
 
 `hat-syslog` provides server/client tooling based on Syslog logging protocol
-as defined by `RFC 5425`_, `RFC 5426`_ and `RFC 6587`_.
+as defined by `RFC 5424`_, `RFC 5425`_, `RFC 5426`_ and `RFC 6587`_.
 
 This project includes implementations of:
 
@@ -64,26 +67,6 @@ Runtime requirements
 
 Install
 -------
-
-Debian
-''''''
-
-WIP
-
-
-Archlinux
-'''''''''
-
-`hat-syslog` is available as `AUR package`_::
-
-    $ yay -S hat-syslog
-
-
-Windows
-'''''''
-
-Windows distribution, with embedded python, is available at `GitHub releases`_.
-
 
 Python wheel
 ''''''''''''
@@ -132,16 +115,11 @@ Example python logging configuration:
 
     logging.config.dictConfig({
         'version': 1,
-        'formatters': {
-            'default': {}},
         'handlers': {
             'syslog': {
                 'class': 'hat.syslog.handler.SyslogHandler',
-                'host': '127.0.0.1',
-                'port': 6514,
-                'comm_type': 'TCP',
-                'level': 'DEBUG',
-                'formatter': 'default'}},
+                'addr': 'tcp://127.0.0.1:6514',
+                'level': 'DEBUG'}},
         'root': {
             'level': 'INFO',
             'handlers': ['syslog']},
@@ -161,13 +139,6 @@ Command `hat-syslog-generator` is used for running Syslog Generator::
     $ hat-syslog-generator
 
 For additional details and command line options see `Syslog Generator`_.
-
-
-Development requirements
-------------------------
-
-* python >=3.10
-* nodejs >=7
 
 
 Build

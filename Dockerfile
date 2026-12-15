@@ -1,10 +1,10 @@
-FROM python:3.11-slim-bookworm AS hat-syslog-base
+FROM python:3.14-slim-trixie AS hat-syslog-base
 WORKDIR /hat-syslog
-RUN apt update -y
 
 FROM hat-syslog-base AS hat-syslog-build
 WORKDIR /hat-syslog
-RUN apt install -y nodejs npm
+RUN apt update -y && \
+    apt install -y nodejs npm
 COPY . .
 RUN pip install --upgrade pip && \
     pip install --group dev && \

@@ -9,7 +9,7 @@
 .. _Syslog Generator: generator.html
 
 .. include:: ../README.rst
-    :start-line: 5
+    :start-after: .. docs-include-start
 
 
 Content
@@ -18,6 +18,7 @@ Content
 .. toctree::
     :maxdepth: 1
 
+    address
     server
     handler
     generator

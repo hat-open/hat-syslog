@@ -64,30 +64,30 @@ export type Severity = (typeof severities)[number];
 export type ColumnName = (typeof columnNames)[number];
 
 export type Filter = {
-    max_results: number | null;
-    last_id: number | null;
-    entry_timestamp_from: number | null;
-    entry_timestamp_to: number | null;
-    facility: Facility | null;
-    severity: Severity | null;
-    hostname: string | null;
-    app_name: string | null;
-    procid: string | null;
-    msgid: string | null;
-    msg: string | null;
+    max_results?: number;
+    last_id?: number;
+    entry_timestamp_from?: number;
+    entry_timestamp_to?: number;
+    facility?: Facility;
+    severity?: Severity;
+    hostname?: string;
+    app_name?: string;
+    procid?: string;
+    msgid?: string;
+    msg?: string;
 };
 
 export type Msg = {
-    facility: Facility | null;
-    severity: Severity | null;
+    facility: Facility;
+    severity: Severity;
     version: number;
-    timestamp: number | null;
-    hostname: string | null;
-    app_name: string | null;
-    procid: string | null;
-    msgid: string | null;
-    data: string | null;
-    msg: string | null;
+    timestamp?: number;
+    hostname?: string;
+    app_name?: string;
+    procid?: string;
+    msgid?: string;
+    data?: Record<string, Record<string, string>>;
+    msg?: string;
 };
 
 export type Entry = {
@@ -96,20 +96,25 @@ export type Entry = {
     msg: Msg;
 };
 
-export type Menu = {
-    visible: boolean;
+export type FilterValueName = Exclude<keyof Filter, 'last_id'>;
+
+export type ActiveFilter = {
+    name: FilterValueName;
+    label: string;
+    value: string;
 };
 
-export type ColumnType = 'string' | 'number' | 'timestamp';
+export type ColumnType = 'string' | 'number' | 'timestamp' | 'json';
 
 export type Column = {
     name: ColumnName;
     type: ColumnType;
     label: string;
     path: u.JPath;
-    filter: (keyof Filter) | null;
+    filter: FilterValueName | null;
     visible: boolean;
     width: number;
+    fill: boolean;
 };
 
 export type Table = {
@@ -117,15 +122,12 @@ export type Table = {
 };
 
 export type Details = {
-    visible: boolean;
     width: number;
 };
 
 export type LocalState = {
-    menu: Menu;
     table: Table;
     details: Details;
-    snackbars: string[];
     pageLastIds: number[];
     filter: Filter;
     selectedEntries: Entry[];
@@ -134,8 +136,8 @@ export type LocalState = {
 export type RemoteState = {
     filter: Filter;
     entries: Entry[];
-    first_id: number | null;
-    last_id: number | null;
+    first_id?: number;
+    last_id?: number;
 };
 
 export type State = {
@@ -147,21 +149,7 @@ export type NavigateDirection = 'first' | 'previous' | 'next';
 
 
 export const defaultFilter: Filter = {
-    max_results: 50,
-    last_id: null,
-    entry_timestamp_from: null,
-    entry_timestamp_to: null,
-    facility: null,
-    severity: null,
-    hostname: null,
-    app_name: null,
-    procid: null,
-    msgid: null,
-    msg: null,
-};
-
-export const defaultMenu: Menu = {
-    visible: false
+    max_results: 50
 };
 
 export const defaultTable: Table = {
@@ -173,7 +161,8 @@ export const defaultTable: Table = {
             path: 'id',
             filter: null,
             visible: true,
-            width: 4
+            width: 3,
+            fill: false
         },
         {
             name: 'timestamp',
@@ -182,7 +171,8 @@ export const defaultTable: Table = {
             path: 'timestamp',
             filter: null,
             visible: true,
-            width: 12
+            width: 13.5,
+            fill: false
         },
         {
             name: 'facility',
@@ -191,7 +181,8 @@ export const defaultTable: Table = {
             path: ['msg', 'facility'],
             filter: 'facility',
             visible: false,
-            width: 5
+            width: 6,
+            fill: false
         },
         {
             name: 'severity',
@@ -200,7 +191,8 @@ export const defaultTable: Table = {
             path: ['msg', 'severity'],
             filter: 'severity',
             visible: true,
-            width: 5
+            width: 6,
+            fill: false
         },
         {
             name: 'version',
@@ -209,16 +201,18 @@ export const defaultTable: Table = {
             path: ['msg', 'version'],
             filter: null,
             visible: false,
-            width: 5
+            width: 4,
+            fill: false
         },
         {
             name: 'msg_timestamp',
             type: 'timestamp',
-            label: 'Msg timestamp',
+            label: 'Sent',
             path: ['msg', 'timestamp'],
             filter: null,
             visible: false,
-            width: 15
+            width: 13.5,
+            fill: false
         },
         {
             name: 'hostname',
@@ -227,7 +221,8 @@ export const defaultTable: Table = {
             path: ['msg', 'hostname'],
             filter: 'hostname',
             visible: false,
-            width: 10
+            width: 10,
+            fill: false
         },
         {
             name: 'app_name',
@@ -236,7 +231,8 @@ export const defaultTable: Table = {
             path: ['msg', 'app_name'],
             filter: 'app_name',
             visible: false,
-            width: 10
+            width: 10,
+            fill: false
         },
         {
             name: 'procid',
@@ -245,7 +241,8 @@ export const defaultTable: Table = {
             path: ['msg', 'procid'],
             filter: 'procid',
             visible: false,
-            width: 6
+            width: 5,
+            fill: false
         },
         {
             name: 'msgid',
@@ -254,16 +251,18 @@ export const defaultTable: Table = {
             path: ['msg', 'msgid'],
             filter: 'msgid',
             visible: true,
-            width: 10
+            width: 12,
+            fill: false
         },
         {
             name: 'data',
-            type: 'string',
+            type: 'json',
             label: 'Data',
             path: ['msg', 'data'],
             filter: null,
             visible: false,
-            width: 15
+            width: 12,
+            fill: true
         },
         {
             name: 'msg',
@@ -272,21 +271,19 @@ export const defaultTable: Table = {
             path: ['msg', 'msg'],
             filter: 'msg',
             visible: true,
-            width: 50
+            width: 12,
+            fill: true
         }
     ]
 };
 
 export const defaultDetails: Details = {
-    visible: true,
     width: 400
 };
 
 export const defaultLocalState: LocalState = {
-    menu: defaultMenu,
     table: defaultTable,
     details: defaultDetails,
-    snackbars: [],
     pageLastIds: [],
     filter: defaultFilter,
     selectedEntries: []
@@ -316,86 +313,70 @@ export function init() {
     (window as any).app = app;
 
     app.addEventListener('connected', () => {
-        const filter = r.get('local', 'filter') as Filter;
-        setRemoteFilter(filter);
+        setRemoteFilter(getState().local.filter);
     });
 }
 
 
 export function toggleLive() {
-    r.change([], state => {
-        const live = u.get(['local', 'filter', 'last_id'], state) == null;
-        const last_id = (live ?
-            (u.get(['remote', 'last_id'], state) || 0) :
-            null
-        );
-        const pageLastIds = (last_id == null ? [] : [last_id]);
-        state = u.change('local', u.pipe(
-            u.set(['filter', 'last_id'], last_id),
-            u.set('pageLastIds', pageLastIds)
-        ), state);
-        const filter = u.get(['local', 'filter'], state) as Filter;
-        setRemoteFilter(filter);
-        return state;
-    });
+    const state = getState();
+    const filter = {...state.local.filter};
+
+    if (filter.last_id == null) {
+        filter.last_id = state.remote?.last_id ?? 0;
+        r.set(['local', 'pageLastIds'], [filter.last_id]);
+
+    } else {
+        delete filter.last_id;
+        r.set(['local', 'pageLastIds'], []);
+    }
+
+    setFilter(filter);
 }
 
 
 export function clearFilter() {
-    r.change(['local', 'filter'], filter => {
-        filter = u.pipe(
-            u.set('max_results', u.get('max_results', filter)),
-            u.set('last_id', u.get('last_id', filter)),
-        )(defaultFilter);
-        setRemoteFilter(filter as Filter);
-        return filter;
-    });
+    const filter = getState().local.filter;
+
+    const newFilter: Filter = {...defaultFilter};
+    if (filter.max_results != null)
+        newFilter.max_results = filter.max_results;
+    if (filter.last_id != null)
+        newFilter.last_id = filter.last_id;
+
+    setFilter(newFilter);
 }
 
 
-function _setFilterValue<Key extends keyof Filter>(
+export function setFilterValue<Key extends FilterValueName>(
     name: Key,
-    value: Filter[Key]
+    value: Filter[Key] | null
 ) {
-    if (name == 'last_id')
-        return;
+    const filter = {...getState().local.filter};
+    if (value == null) {
+        delete filter[name];
+    } else {
+        filter[name] = value as Filter[Key];
+    }
 
-    r.change(['local', 'filter'], filter => {
-        filter = u.set(name, value as u.JData, filter);
-        setRemoteFilter(filter as Filter);
-        return filter;
-    });
+    setFilter(filter);
 }
-
-
-export const setFilterValue = u.curry(_setFilterValue) as {
-    <Key extends keyof Filter>(): u.Curried2<Key, Filter[Key], void>;
-    <Key extends keyof Filter>(name: Key): u.Curried1<Filter[Key], void>;
-    <Key extends keyof Filter>(name: Key, value: Filter[Key]): void;
-};
 
 
 export function moveColumn(name: ColumnName, index: number) {
-    return r.change(['local', 'table', 'columns'], columns => {
-        if (!u.isArray(columns))
-            return columns;
+    const columns = [...getState().local.table.columns];
 
-        if (index < 0 || index > columns.length - 1)
-            return columns;
+    if (index < 0 || index > columns.length - 1)
+        return;
 
-        const oldIndex = columns.findIndex(u.pipe(
-            u.get('name'),
-            u.equals(name)
-        ));
-        if (oldIndex == null || oldIndex == index)
-            return columns;
+    const oldIndex = columns.findIndex(column => column.name == name);
+    if (oldIndex < 0 || oldIndex == index)
+        return;
 
-        const column = u.get(oldIndex, columns);
-        return u.pipe(
-            u.omit(oldIndex) as any,
-            u.insert<u.JData>(index, column)
-        )(columns);
-    });
+    const [column] = columns.splice(oldIndex, 1);
+    columns.splice(index, 0, column);
+
+    r.set(['local', 'table', 'columns'], columns);
 }
 
 
@@ -427,38 +408,29 @@ export function navigate(direction: NavigateDirection) {
     if (!canNavigate(direction))
         return;
 
-    r.change([], state => {
-        let pageLastIds = u.get(['local', 'pageLastIds'], state) as number[];
+    const state = getState();
+    let pageLastIds = state.local.pageLastIds;
 
-        if (direction == 'first' && pageLastIds.length > 1) {
-            pageLastIds = [pageLastIds[0]];
+    if (direction == 'first' && pageLastIds.length > 1) {
+        pageLastIds = [pageLastIds[0]];
 
-        } else if (direction == 'previous' && pageLastIds.length > 1) {
-            pageLastIds = pageLastIds.slice(0, -1);
+    } else if (direction == 'previous' && pageLastIds.length > 1) {
+        pageLastIds = pageLastIds.slice(0, -1);
 
-        } else if (direction == 'next') {
-            if (pageLastIds.length < 1) {
-                const last_id = u.get(['remote', 'last_id'], state) as number | null;
-                pageLastIds = [last_id || 0];
-            }
-            const entries = u.get(['remote', 'entries'], state) as Entry[];
-            if (entries.length > 0) {
-                pageLastIds = [...pageLastIds, (entries.at(-1) as Entry).id];
-            }
-        }
+    } else if (direction == 'next') {
+        if (pageLastIds.length < 1)
+            pageLastIds = [state.remote?.last_id ?? 0];
 
-        state = u.set(['local', 'pageLastIds'], pageLastIds, state);
+        const entries = state.remote?.entries ?? [];
+        if (entries.length > 0)
+            pageLastIds = [...pageLastIds, (entries.at(-1) as Entry).id];
+    }
 
-        const last_id = pageLastIds.at(-1) as number;
-        if (u.get(['local', 'filter', 'last_id'], state) != last_id) {
-            state = u.set(['local', 'filter', 'last_id'], last_id, state);
+    r.set(['local', 'pageLastIds'], pageLastIds);
 
-            const filter = u.get(['local', 'filter'], state) as Filter;
-            setRemoteFilter(filter);
-        }
-
-        return state;
-    });
+    const last_id = pageLastIds.at(-1) as number;
+    if (state.local.filter.last_id != last_id)
+        setFilter({...state.local.filter, last_id: last_id});
 }
 
 
@@ -474,20 +446,73 @@ export function notify(text: string) {
     el.innerText = text;
     root.appendChild(el);
 
-    setTimeout(() => {
-        if (!root)
-            return;
-        root.removeChild(el);
-    }, 1000);
+    setTimeout(() => el.remove(), 1000);
 }
 
 
 export function icon(name: string): u.VNode {
-    return ['img.icon', {
-        props: {
-            src: `icons/${name}.svg`
+    return [`span.icon.icon-${name}`, {
+        style: {
+            maskImage: `url(icons/${name}.svg)`
         }
     }];
+}
+
+
+export function onPopoverToggle(evt: Event) {
+    const popup = evt.target as HTMLElement;
+    const button = popup.previousElementSibling;
+    if (!button)
+        return;
+
+    const rect = button.getBoundingClientRect();
+    const maxLeft = window.innerWidth - popup.offsetWidth - 4;
+    popup.style.top = `${rect.bottom + 2}px`;
+    popup.style.left = `${Math.min(rect.left, maxLeft)}px`;
+}
+
+
+export function getActiveFilters(): ActiveFilter[] {
+    const state = getState();
+    if (!state.remote)
+        return [];
+
+    const filter = state.remote.filter;
+    const activeFilters: ActiveFilter[] = [];
+
+    for (const [name, label] of [
+        ['entry_timestamp_from', 'From'],
+        ['entry_timestamp_to', 'To']
+    ] as const) {
+        const value = filter[name];
+        if (value)
+            activeFilters.push({
+                name: name,
+                label: label,
+                value: u.timestampToLocalString(value).split('.')[0]
+            });
+    }
+
+    for (const column of defaultTable.columns) {
+        if (column.filter == null)
+            continue;
+
+        const value = filter[column.filter];
+        if (value)
+            activeFilters.push({
+                name: column.filter,
+                label: column.label,
+                value: String(value)
+            });
+    }
+
+    return activeFilters;
+}
+
+
+function setFilter(filter: Filter) {
+    r.set(['local', 'filter'], filter);
+    setRemoteFilter(filter);
 }
 
 

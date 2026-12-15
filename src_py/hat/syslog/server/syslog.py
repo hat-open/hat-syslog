@@ -1,14 +1,14 @@
 """Syslog server implementation"""
 
 from pathlib import Path
-import asyncio.sslproto
-import contextlib
+import functools
 import logging
-import ssl
 import typing
-import urllib.parse
 
 from hat import aio
+from hat import util
+from hat.drivers import net
+from hat.drivers import ssl
 
 from hat.syslog.server import common
 from hat.syslog.server import encoder
@@ -17,167 +17,156 @@ from hat.syslog.server import encoder
 mlog: logging.Logger = logging.getLogger(__name__)
 """Module logger"""
 
-MsgCb = aio.AsyncCallable[[common.Msg], None]
+MsgCb: typing.TypeAlias = aio.AsyncCallable[[common.Msg], None]
+"""Message callback"""
 
-SyslogServer = typing.Union['TcpSyslogServer', 'UdpSyslogServer']
 
-
-async def create_syslog_server(addr: str,
+async def create_syslog_server(addr: common.Address,
                                msg_cb: MsgCb,
-                               pem_path: Path | None
-                               ) -> SyslogServer:
+                               *,
+                               cert_path: Path | None = None,
+                               key_path: Path | None = None,
+                               receive_queue_size: int = 1024,
+                               max_msg_size: int = 64 * 1024
+                               ) -> aio.Resource:
     """Create syslog server"""
-    addr = urllib.parse.urlparse(addr)
+    if addr.tls:
+        if cert_path is None:
+            raise ValueError('tls syslog server requires certificate path')
 
-    if addr.scheme == 'tls':
-        ssl_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        ssl_ctx.load_cert_chain(pem_path)
-        return await _create_tcp_syslog_server(addr.hostname, addr.port,
-                                               msg_cb, ssl_ctx)
+        ssl_ctx = ssl.create_ssl_ctx(ssl.SslProtocol.TLS_SERVER,
+                                     cert_path=cert_path,
+                                     key_path=key_path)
 
-    if addr.scheme == 'tcp':
-        return await _create_tcp_syslog_server(addr.hostname, addr.port,
-                                               msg_cb, None)
+    else:
+        ssl_ctx = None
 
-    if addr.scheme == 'udp':
-        return await _create_udp_syslog_server(addr.hostname, addr.port,
-                                               msg_cb)
+    if addr.stream:
+        on_connection = functools.partial(_connection_loop, msg_cb,
+                                          max_msg_size)
+        server = await net.listen(connection_cb=on_connection,
+                                  addr=addr.addr,
+                                  bind_connections=True,
+                                  ssl=ssl_ctx)
 
-    raise ValueError('unsupported address')
+    else:
+        if isinstance(addr.addr, net.UdpAddress):
+            datagram_type = net.DatagramType.UDP
 
+        elif isinstance(addr.addr, net.UnixAddress):
+            datagram_type = net.DatagramType.UNIX
 
-async def _create_tcp_syslog_server(host, port, msg_cb, ssl_ctx):
-    server = TcpSyslogServer()
-    server._msg_cb = msg_cb
-    server._async_group = aio.Group()
+        else:
+            raise TypeError('unsupported address type')
 
-    server._srv = await asyncio.start_server(server._on_client, host, port,
-                                             ssl=ssl_ctx)
-    server.async_group.spawn(aio.call_on_cancel, server._on_close)
+        server = await net.create_endpoint(
+            datagram_type=datagram_type,
+            local_addr=addr.addr,
+            receive_queue_size=receive_queue_size)
 
-    mlog.debug('listening for tcp syslog clients on %s:%s', host, port)
+        server.async_group.spawn(_endpoint_loop, msg_cb, server)
+
+    mlog.debug('listening for syslog messages on %s', addr.addr)
+
     return server
 
 
-class TcpSyslogServer(aio.Resource):
-    """TCP syslog server"""
+async def _connection_loop(msg_cb: MsgCb,
+                           max_msg_size: int,
+                           conn: net.Connection):
+    try:
+        buff = bytearray()
 
-    @property
-    def async_group(self) -> aio.Group:
-        """Async group"""
-        return self._async_group
+        while True:
+            msg_bytes = _read_msg_bytes(buff, max_msg_size)
+            if msg_bytes is None:
+                buff.extend(await conn.read())
+                continue
 
-    async def _on_close(self):
-        with contextlib.suppress(Exception):
-            self._srv.close()
+            msg = _decode_msg(msg_bytes)
+            if msg:
+                await _notify_msg(msg_cb, msg)
 
-        await self._srv.wait_closed()
+    except ConnectionError:
+        pass
 
-    def _on_client(self, reader, writer):
-        try:
-            self.async_group.spawn(self._client_loop, reader, writer)
+    except Exception as e:
+        mlog.error('connection loop error: %s', e, exc_info=e)
 
-        except Exception:
-            writer.close()
-
-    async def _client_loop(self, reader, writer):
-        try:
-            while True:
-                start = await reader.readexactly(1)
-
-                if start == b'<':
-                    buff_rest = await reader.readuntil(b'\n')
-
-                    buff = start + buff_rest[:-1]
-
-                else:
-                    size_rest = await reader.readuntil(b' ')
-                    size = int(start + size_rest[:-1])
-
-                    buff = await reader.readexactly(size)
-
-                msg = encoder.msg_from_str(buff.decode())
-                mlog.debug("received new syslog message")
-
-                await aio.call(self._msg_cb, msg)
-
-        except asyncio.IncompleteReadError:
-            pass
-
-        except Exception as e:
-            mlog.error('tcp client error: %s', e, exc_info=e)
-
-        finally:
-            with contextlib.suppress(Exception):
-                writer.close()
-
-            # BUGFIX
-            if isinstance(writer.transport,
-                          asyncio.sslproto._SSLProtocolTransport):
-                # TODO for TLS connection Protocol.connection_lost is never
-                #      called
-                await aio.uncancellable(asyncio.sleep(0.001))
-
-            else:
-                await aio.uncancellable(writer.wait_closed())
-
-            mlog.debug('tcp client connection closed')
+    finally:
+        conn.close()
 
 
-async def _create_udp_syslog_server(host, port, msg_cb):
-    server = UdpSyslogServer()
-    server._msg_cb = msg_cb
-    server._receive_queue = aio.Queue()
-    server._async_group = aio.Group()
+async def _endpoint_loop(msg_cb: MsgCb, endpoint: net.Endpoint):
+    try:
+        while True:
+            msg_bytes, _ = await endpoint.receive()
 
-    class Protocol(asyncio.DatagramProtocol):
+            msg = _decode_msg(msg_bytes)
+            if msg:
+                await _notify_msg(msg_cb, msg)
 
-        def connection_lost(self, exc):
-            server.close()
+    except ConnectionError:
+        pass
 
-        def datagram_received(self, data, addr):
-            if server._receive_queue.is_closed:
-                return
-            server._receive_queue.put_nowait(data)
+    except Exception as e:
+        mlog.error('endpoint loop error: %s', e, exc_info=e)
 
-    loop = asyncio.get_running_loop()
-    server._transport, server._protocol = \
-        await loop.create_datagram_endpoint(Protocol, (host, port), None)
-    server.async_group.spawn(aio.call_on_cancel, server._on_close)
-    server.async_group.spawn(server._receive_loop)
-
-    mlog.debug('listening for udp syslog messages on %s:%s', host, port)
-    return server
+    finally:
+        endpoint.close()
 
 
-class UdpSyslogServer(aio.Resource):
-    """UDP syslog server"""
+def _decode_msg(msg_bytes: util.Bytes) -> common.Msg | None:
+    try:
+        return encoder.msg_from_str(msg_bytes.decode('utf-8', 'replace'))
 
-    @property
-    def async_group(self) -> aio.Group:
-        """Async group"""
-        return self._async_group
+    except Exception as e:
+        mlog.warning('decode message error: %s', e, exc_info=e)
 
-    def _on_close(self):
-        with contextlib.suppress(Exception):
-            self._transport.close()
 
-    async def _receive_loop(self):
-        try:
-            while True:
-                try:
-                    msg_bytes = await self._receive_queue.get()
-                    msg = encoder.msg_from_str(msg_bytes.decode())
-                    mlog.debug("received new syslog message")
+async def _notify_msg(msg_cb: MsgCb, msg: common.Msg):
+    try:
+        await aio.call(msg_cb, msg)
 
-                    await aio.call(self._msg_cb, msg)
+    except Exception as e:
+        mlog.warning('message callback error: %s', e, exc_info=e)
 
-                except Exception as e:
-                    mlog.error('udp client error: %s', e, exc_info=e)
 
-        except Exception as e:
-            mlog.error('receive loop error: %s', e, exc_info=e)
+def _read_msg_bytes(buff: bytearray,
+                    max_msg_size: int
+                    ) -> util.Bytes | None:
+    if buff.startswith(b'<'):
+        msg_start = 0
+        msg_end = buff.find(b'\n')
+        if msg_end < 0:
+            msg_end = len(buff)
 
-        finally:
-            self.close()
-            self._receive_queue.close()
+        frame_end = msg_end + 1
+
+    else:
+        max_msg_size_digits = len(str(max_msg_size))
+
+        sep = buff.find(b' ', 0, max_msg_size_digits + 1)
+        if sep < 0:
+            if len(buff) > max_msg_size_digits:
+                raise Exception('invalid message size')
+
+            return None
+
+        msg_len = buff[:sep]
+        if not msg_len.isdigit() or msg_len.startswith(b'0'):
+            raise Exception('invalid message size')
+
+        msg_start = sep + 1
+        msg_end = msg_start + int(msg_len)
+        frame_end = msg_end
+
+    if msg_end - msg_start > max_msg_size:
+        raise Exception('message size exceeds limit')
+
+    if len(buff) < frame_end:
+        return None
+
+    msg_bytes = buff[msg_start:msg_end]
+    del buff[:frame_end]
+    return msg_bytes

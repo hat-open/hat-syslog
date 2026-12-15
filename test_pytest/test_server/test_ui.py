@@ -1,6 +1,4 @@
-import asyncio
-import itertools
-import datetime
+import time
 
 import pytest
 
@@ -15,8 +13,10 @@ import hat.syslog.server.backend
 import hat.syslog.server.ui
 
 
+max_results_limit = 200
+
 default_filter_json = encoder.filter_to_json(
-    hat.syslog.server.ui.default_filter)
+    common.Filter(max_results=max_results_limit))
 
 
 @pytest.fixture
@@ -30,205 +30,156 @@ def db_path(tmp_path):
 
 
 @pytest.fixture
-async def backend(monkeypatch, db_path):
-    monkeypatch.setattr(hat.syslog.server.backend, "register_delay", 0)
-    monkeypatch.setattr(hat.syslog.server.backend, "register_queue_treshold",
-                        1)
-    monkeypatch.setattr(hat.syslog.server.backend, "register_queue_size", 1)
+def web_servers():
+    return set()
+
+
+@pytest.fixture
+async def backend(db_path, web_servers):
+
+    def on_entries(entries):
+        for web_server in web_servers:
+            web_server.notify_entries(entries)
 
     backend = await hat.syslog.server.backend.create_backend(
         path=db_path,
         low_size=1000,
         high_size=0,
         enable_archive=False,
-        disable_journal=False)
+        entries_cb=on_entries,
+        register_delay=0,
+        register_queue_size=1,
+        register_queue_threshold=1)
 
-    try:
-        yield backend
+    yield backend
 
-    finally:
-        await backend.async_close()
+    await backend.async_close()
 
 
 @pytest.fixture
-async def create_server(monkeypatch, port, backend):
-    monkeypatch.setattr(hat.syslog.server.ui, "autoflush_delay", 0)
+async def server(port, backend, web_servers):
+    server = await hat.syslog.server.ui.create_web_server(
+        f'http://127.0.0.1:{port}', backend,
+        max_results_limit=max_results_limit,
+        autoflush_delay=0)
+    web_servers.add(server)
 
-    async def create_server():
-        return await hat.syslog.server.ui.create_web_server(
-            f'http://127.0.0.1:{port}', backend)
+    yield server
 
-    return create_server
+    await server.async_close()
 
 
 @pytest.fixture
 async def create_client(port):
+    clients = []
 
     async def create_client():
-        return await juggler.connect(net.TcpAddress('127.0.0.1', port))
+        client = await juggler.connect(net.TcpAddress('127.0.0.1', port))
+        clients.append(client)
+        return client
 
-    return create_client
+    yield create_client
+
+    for client in clients:
+        await client.async_close()
 
 
 @pytest.fixture
 def create_msg():
-    next_counters = itertools.count(1)
-    severities = ['DEBUG', 'INFORMATIONAL', 'WARNING', 'ERROR', 'CRITICAL']
+    counter = 0
 
     def create_msg():
-        counter = next(next_counters)
-        return common.Msg(
-            facility=common.Facility.USER,
-            severity=common.Severity[severities[counter % len(severities)]],
-            version=1,
-            timestamp=now(),
-            hostname=None,
-            app_name=None,
-            procid=None,
-            msgid='test_syslog.web',
-            data="",
-            msg=f'message no {counter}')
+        nonlocal counter
+        counter += 1
+        return common.Msg(facility=common.Facility.USER,
+                          severity=common.Severity.INFORMATIONAL,
+                          version=1,
+                          timestamp=time.time(),
+                          hostname=None,
+                          app_name=None,
+                          procid=None,
+                          msgid='msgid',
+                          data=None,
+                          msg=f'message no {counter}')
 
     return create_msg
 
 
-@pytest.fixture
-async def register_entry(backend):
+async def wait_state(client, condition):
+    change_queue = aio.Queue()
 
-    async def register_entry(msg):
-        await backend.register(now(), msg)
-
-    return register_entry
-
-
-def now():
-    return datetime.datetime.now(tz=datetime.timezone.utc).timestamp()
+    with client.state.register_change_cb(change_queue.put_nowait):
+        while not condition(client.state.data):
+            await change_queue.get()
 
 
-async def test_create_server(create_server):
-    server = await create_server()
-    assert server.is_open
-
-    await server.async_close()
-    assert server.is_closed
+async def wait_initial_state(client):
+    await wait_state(client, lambda state: state is not None)
 
 
 @pytest.mark.parametrize("client_count", [1, 2, 5])
-async def test_create_client(create_server, create_client, client_count):
-    server = await create_server()
-
-    clients = []
-    for _ in range(client_count):
-        client = await create_client()
-        clients.append(client)
+async def test_initial_state(server, create_client, client_count):
+    clients = [await create_client() for _ in range(client_count)]
 
     for client in clients:
-        assert client.is_open
-        await client.async_close()
+        await wait_initial_state(client)
+        assert client.state.data == {'filter': default_filter_json,
+                                     'entries': []}
 
-    await server.async_close()
 
-
-async def test_initial_state(create_server, create_client):
-    server = await create_server()
+async def test_register_entry(server, backend, create_client, create_msg):
     client = await create_client()
+
+    await wait_initial_state(client)
+    assert client.state.data == {'filter': default_filter_json,
+                                 'entries': []}
 
     change_queue = aio.Queue()
     client.state.register_change_cb(change_queue.put_nowait)
-
-    while not client.state.data:
-        await change_queue.get()
-
-    assert client.state.data == {'filter': default_filter_json,
-                                 'entries': [],
-                                 'first_id': None,
-                                 'last_id': None}
-
-    await client.async_close()
-    await server.async_close()
-
-
-async def test_register_entry(create_server, create_client, create_msg,
-                              register_entry):
-    server = await create_server()
-    client = await create_client()
-
-    change_queue = aio.Queue()
-    client.state.register_change_cb(change_queue.put_nowait)
-
-    while not client.state.data:
-        await change_queue.get()
-
-    assert client.state.data == {'filter': default_filter_json,
-                                 'entries': [],
-                                 'first_id': None,
-                                 'last_id': None}
 
     for i in range(10):
         msg = create_msg()
-        msg_json = encoder.msg_to_json(msg)
-        await register_entry(msg)
+        await backend.register(time.time(), msg)
 
         state = await change_queue.get()
 
         assert state['filter'] == default_filter_json
         assert len(state['entries']) == i + 1
-        assert state['entries'][0]['msg'] == msg_json
-        assert state['first_id'] == state['entries'][-1]['id']
-        assert state['last_id'] == state['entries'][0]['id']
-
-    await client.async_close()
-    await server.async_close()
+        assert state['entries'][0]['msg'] == encoder.msg_to_json(msg)
+        assert state['first_id'] == 1
+        assert state['last_id'] == i + 1
 
 
 @pytest.mark.parametrize("entries_count", [1, 5, 100, 1000])
-async def test_preregistered_entries(create_server, create_client, create_msg,
-                                     register_entry, entries_count):
-    server = await create_server()
-
-    for i in range(entries_count):
-        msg = create_msg()
-        await register_entry(msg)
-
-    await asyncio.sleep(0.01)
+async def test_preregistered_entries(server, backend, create_client,
+                                     create_msg, entries_count):
+    for _ in range(entries_count):
+        await backend.register(time.time(), create_msg())
 
     client = await create_client()
 
-    change_queue = aio.Queue()
-    client.state.register_change_cb(change_queue.put_nowait)
-
-    while not client.state.data:
-        await change_queue.get()
+    await wait_state(client, lambda state: (state is not None and
+                                            state.get('last_id') ==
+                                            entries_count))
 
     state = client.state.data
-    count = min(entries_count, hat.syslog.server.ui.max_results_limit)
-
     assert state['filter'] == default_filter_json
-    assert len(state['entries']) == count
-    assert state['first_id'] <= state['entries'][-1]['id']
-    assert state['last_id'] == state['entries'][0]['id']
-
-    await client.async_close()
-    await server.async_close()
+    assert len(state['entries']) == min(entries_count, max_results_limit)
+    assert state['first_id'] == 1
 
 
-async def test_change_filter(create_server, create_client):
-    server = await create_server()
+async def test_change_filter(server, create_client):
     client = await create_client()
+
+    await wait_initial_state(client)
+    assert client.state.data == {'filter': default_filter_json,
+                                 'entries': []}
 
     change_queue = aio.Queue()
     client.state.register_change_cb(change_queue.put_nowait)
 
-    while not client.state.data:
-        await change_queue.get()
-
-    assert client.state.data == {'filter': default_filter_json,
-                                 'entries': [],
-                                 'first_id': None,
-                                 'last_id': None}
-
     new_filter = common.Filter(
-        max_results=hat.syslog.server.ui.max_results_limit * 2,
+        max_results=max_results_limit * 2,
         hostname='hostname abc',
         msg='msg abc')
     new_filter_json = encoder.filter_to_json(new_filter)
@@ -238,14 +189,5 @@ async def test_change_filter(create_server, create_client):
     state = await change_queue.get()
 
     assert state == {
-        'filter': dict(new_filter_json,
-                       max_results=hat.syslog.server.ui.max_results_limit),
-        'entries': [],
-        'first_id': None,
-        'last_id': None}
-
-    await client.async_close()
-    await server.async_close()
-
-
-# TODO test filter
+        'filter': dict(new_filter_json, max_results=max_results_limit),
+        'entries': []}

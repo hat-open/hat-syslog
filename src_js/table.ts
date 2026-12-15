@@ -4,6 +4,16 @@ import r from '@hat-open/renderer';
 import * as common from './common.js';
 
 
+const minColumnWidth = 2;
+
+const keySelectOffsets: Record<string, number> = {
+    ArrowDown: 1,
+    ArrowUp: -1,
+    PageDown: 20,
+    PageUp: -20
+};
+
+
 export function tableVt(): u.VNode {
     const state = common.getState();
 
@@ -12,21 +22,30 @@ export function tableVt(): u.VNode {
     const selectedEntries = state.local.selectedEntries;
     const selectedEntryIds = selectedEntries.map(entry => entry.id);
 
-    const tableWidth = columns.reduce<number>(
-        (acc, i) => acc + (i.visible ? i.width : 0),
+    const visibleColumns = columns.filter(column => column.visible);
+    const fillColumns = (visibleColumns.some(column => column.fill) ?
+        visibleColumns.filter(column => column.fill) :
+        visibleColumns.slice(-1)
+    );
+    const minTableWidth = visibleColumns.reduce(
+        (acc, column) => acc + column.width,
         0
     );
 
     return ['div.table',
-        ['table',
+        ['table', {
+            props: {
+                style: `min-width: ${minTableWidth}rem;`
+            }},
             ['thead', {
                 props: {
                     tabIndex: 1
                 }},
                 ['tr',
-                    columns.map((column, index) =>
-                        headerCellVt(tableWidth, column, index)
-                    )
+                    columns.map(column => headerCellVt(
+                        column,
+                        fillColumns.includes(column)
+                    ))
                 ]
             ],
             ['tbody', {
@@ -35,20 +54,11 @@ export function tableVt(): u.VNode {
                 },
                 on: {
                     keydown: (evt: KeyboardEvent) => {
-                        if (evt.key == 'ArrowDown') {
-                            selectRelativeEntries(1, evt.ctrlKey || evt.shiftKey);
-                            evt.preventDefault();
-
-                        } else if (evt.key == 'ArrowUp') {
-                            selectRelativeEntries(-1, evt.ctrlKey || evt.shiftKey);
-                            evt.preventDefault();
-
-                        } else if (evt.key == 'PageDown') {
-                            selectRelativeEntries(20, evt.ctrlKey || evt.shiftKey);
-                            evt.preventDefault();
-
-                        } else if (evt.key == 'PageUp') {
-                            selectRelativeEntries(-20, evt.ctrlKey || evt.shiftKey);
+                        if (evt.key in keySelectOffsets) {
+                            selectRelativeEntries(
+                                keySelectOffsets[evt.key],
+                                evt.ctrlKey || evt.shiftKey
+                            );
                             evt.preventDefault();
 
                         } else if (evt.key == 'ArrowLeft') {
@@ -58,9 +68,6 @@ export function tableVt(): u.VNode {
                         } else if (evt.key == 'ArrowRight') {
                             common.navigate('next');
                             focusTableBody();
-
-                        } else if (evt.key == 'Enter') {
-                            r.set(['local', 'details', 'visible'], true);
 
                         } else if (evt.key == 'Escape') {
                             r.set(['local', 'selectedEntries'], []);
@@ -73,8 +80,7 @@ export function tableVt(): u.VNode {
                 }},
                 entries.map(entry => [`tr#entry-${entry.id}`, {
                     class: {
-                        error: entry.msg.severity == 'ERROR',
-                        warning: entry.msg.severity == 'WARNING',
+                        [`severity-${entry.msg.severity.toLowerCase()}`]: true,
                         selected: u.contains(entry.id, selectedEntryIds)
                     },
                     props: {
@@ -84,62 +90,44 @@ export function tableVt(): u.VNode {
                         click: (evt: MouseEvent) => selectEntry(
                             entry,
                             evt.ctrlKey || evt.shiftKey
-                        ),
-                        dblclick: () => r.set(['local', 'details', 'visible'], true)
+                        )
                     }},
                     columns.map(column => bodyCellVt(entry, column))
                 ])
             ]
+        ],
+        (entries.length < 1 ? emptyVt() : [])
+    ];
+}
+
+
+function emptyVt(): u.VNode {
+    if (common.getActiveFilters().length < 1)
+        return ['div.empty', 'No entries yet'];
+
+    return ['div.empty',
+        ['div', 'No entries match the active filters'],
+        ['button', {
+            on: {
+                click: common.clearFilter
+            }},
+            common.icon('trash'),
+            ' Clear filters'
         ]
     ];
 }
 
 
-function headerCellVt(tableWidth: number, column: common.Column, index: number): u.VNodeChild {
+function headerCellVt(column: common.Column, fill: boolean): u.VNodeChild {
     if (!column.visible)
         return [];
 
-    const width = Math.max(100 * column.width / tableWidth, 1);
-
     return [`th.col-${column.name}`, {
         props: {
-            style: `width: ${width}%;`
-        },
-        on: {
-            dragover: (evt: DragEvent) => {
-                evt.preventDefault();
-                if (evt.dataTransfer == null)
-                    return;
-                evt.dataTransfer.dropEffect = 'move';
-            },
-            drop: (evt: DragEvent) => {
-                evt.preventDefault();
-                if (evt.dataTransfer == null)
-                    return;
-                const name = evt.dataTransfer.getData('text/plain');
-                if (!common.isColumnName(name))
-                    return;
-                common.moveColumn(name, index);
-            }
+            style: (fill ? '' : `width: ${column.width}rem;`)
         }},
         ['div',
-            ['div.content',
-                ['label', {
-                    props: {
-                        draggable: true
-                    },
-                    on: {
-                        dragstart: (evt: DragEvent) => {
-                            if (evt.dataTransfer == null)
-                                return;
-                            evt.dataTransfer.setData('text/plain', column.name);
-                            evt.dataTransfer.dropEffect = 'move';
-                        }
-                    }},
-                    column.label
-                ],
-                filterVt(column)
-            ],
+            ['div.content', filterVt(column)],
             resizerVt(column)
         ]
     ];
@@ -151,48 +139,41 @@ function bodyCellVt(entry: common.Entry, column: common.Column): u.VNodeChild {
         return [];
 
     const value = u.get(column.path, entry);
+    const text = valueToString(column.type, value);
 
     return [`td.col-${column.name}`,
         ['div',
-            ['div.content', valueToString(column.type, value)],
-            (column.name == 'timestamp' ? [
-                ['button.filter', {
-                    props: {
-                        title: 'Set as timestamp from'
-                    },
-                    on: {
-                        click: (evt: Event) => {
-                            evt.stopPropagation();
-                            common.setFilterValue('entry_timestamp_from', entry.timestamp);
-                        }
-                    }},
-                    common.icon('go-top')
-                ],
-                ['button.filter', {
-                    props: {
-                        title: 'Set as timestamp to'
-                    },
-                    on: {
-                        click: (evt: Event) => {
-                            evt.stopPropagation();
-                            common.setFilterValue('entry_timestamp_to', entry.timestamp);
-                        }
-                    }},
-                    common.icon('go-bottom')
-                ]
-            ] : []),
+            (column.name == 'msg' && hasExcInfo(entry) ?
+                common.icon('bug') :
+                []),
+            ['div.content', {
+                props: {
+                    title: text
+                }},
+                text
+            ],
+            (column.name == 'timestamp' ? ([
+                ['entry_timestamp_from', 'arrow-bar-to-up', 'Set as timestamp from'],
+                ['entry_timestamp_to', 'arrow-bar-to-down', 'Set as timestamp to']
+            ] as const).map(([name, icon, title]) => ['button.filter', {
+                props: {
+                    title: title
+                },
+                on: {
+                    click: (evt: Event) => {
+                        evt.stopPropagation();
+                        common.setFilterValue(name, entry.timestamp);
+                    }
+                }},
+                common.icon(icon)
+            ]) : []),
             resizerVt(column)
         ]
     ];
 }
 
 
-function resizerVt(column: common.Column): u.VNodeChild {
-    const nextColumn = getNextVisibleColumn(column);
-
-    if (!nextColumn)
-        return [];
-
+function resizerVt(column: common.Column): u.VNode {
     return ['div.resizer', {
         on: {
             mousedown: u.draggerMouseDownHandler(evt => {
@@ -202,26 +183,15 @@ function resizerVt(column: common.Column): u.VNodeChild {
                 if (!el)
                     return null;
 
-                const initElWidth = el.clientWidth;
-                const initColWidth = column.width;
-                const initNextColWidth = nextColumn.width;
+                const remSize = parseFloat(
+                    getComputedStyle(document.documentElement).fontSize
+                );
+                const initWidth = el.offsetWidth / remSize;
 
-                return (_, dx) => {
-                    const newElWidth = initElWidth + dx;
-
-                    let newColWidth = Math.max(
-                        initColWidth * newElWidth / initElWidth,
-                        1
-                    );
-                    let newNextColWidth = initNextColWidth + initColWidth - newColWidth;
-                    if (newNextColWidth <= 1) {
-                        newNextColWidth = 1;
-                        newColWidth = initColWidth + initNextColWidth - newNextColWidth;
-                    }
-
-                    setColumnWidth(column.name, newColWidth);
-                    setColumnWidth(nextColumn.name, newNextColWidth);
-                };
+                return (_, dx) => setColumnWidth(
+                    column.name,
+                    Math.max(initWidth + dx / remSize, minColumnWidth)
+                );
             })
         }
     }];
@@ -233,80 +203,128 @@ function filterVt(column: common.Column): u.VNodeChild {
         return filterTimestampVt();
 
     if (column.filter == null)
-        return [];
+        return ['label', column.label];
 
     if (column.filter == 'facility' || column.filter == 'severity')
-        return filterSelectVt(column.filter);
+        return filterSelectVt(column.filter, column.label);
 
-    return filterTextVt(column.filter);
+    return filterTextVt(column.filter, column.label);
 }
 
 
-function filterTimestampVt(): u.VNode {
+function filterTimestampVt(): u.VNodeChild {
     const state = common.getState();
     const filter = state.local.filter;
+    const from = filter.entry_timestamp_from ?? null;
+    const to = filter.entry_timestamp_to ?? null;
 
-    return ['div.timestamps',
-        datetimePickerVt(
-            'From',
-            filter.entry_timestamp_from,
-            common.setFilterValue('entry_timestamp_from')
-        ),
-        datetimePickerVt(
-            'To',
-            filter.entry_timestamp_to,
-            common.setFilterValue('entry_timestamp_to')
-        )
+    return [
+        ['button.timestamps', {
+            attrs: {
+                popovertarget: 'timestamps'
+            },
+            props: {
+                title: 'Timestamp'
+            }},
+            common.icon('calendar'),
+            ['span', timestampsToString(from, to)]
+        ],
+        ['div#timestamps.timestamps', {
+            attrs: {
+                popover: 'auto'
+            },
+            on: {
+                toggle: common.onPopoverToggle
+            }},
+            datetimePickerVt(
+                'From',
+                from,
+                timestamp => common.setFilterValue('entry_timestamp_from', timestamp)
+            ),
+            datetimePickerVt(
+                'To',
+                to,
+                timestamp => common.setFilterValue('entry_timestamp_to', timestamp)
+            )
+        ]
     ];
 }
 
 
-function filterSelectVt(key: 'facility' | 'severity'): u.VNode {
+function timestampsToString(from: number | null, to: number | null): string {
+    const fromStr = (from != null ? timestampToShortString(from) : null);
+    const toStr = (to != null ? timestampToShortString(to) : null);
+
+    if (fromStr && toStr)
+        return `${fromStr} - ${toStr}`;
+
+    if (fromStr)
+        return `From ${fromStr}`;
+
+    if (toStr)
+        return `To ${toStr}`;
+
+    return 'Any time';
+}
+
+
+function timestampToShortString(timestamp: number): string {
+    return u.timestampToLocalString(timestamp).slice(0, 16);
+}
+
+
+function filterSelectVt(
+    key: 'facility' | 'severity', label: string
+): u.VNode {
     const state = common.getState();
     const filter = state.local.filter;
     const value = filter[key] || '';
-
-    let options: string[] = [];
-    if (key == 'facility') {
-        options = ['', ...common.facilities];
-    } else if (key == 'severity') {
-        options = ['', ...common.severities];
-    }
+    const options = [
+        '',
+        ...(key == 'facility' ? common.facilities : common.severities)
+    ];
 
     const changeCb = (evt: Event) => {
         const value = (evt.target as HTMLSelectElement).value;
-        common.setFilterValue(key, (value.length > 0 ? value : null) as any);
+        common.setFilterValue(key, (value || null) as common.Filter[typeof key]);
     };
 
     return ['select', {
+        props: {
+            title: label
+        },
         on: {
             change: changeCb
         }},
         options.map(option => ['option', {
+            attrs: {
+                value: option
+            },
             props: {
-                value: option,
                 selected: option == value
             }},
-            option
+            option || label
         ])
     ];
 }
 
 
-function filterTextVt(key: keyof common.Filter): u.VNode {
+function filterTextVt(key: common.FilterValueName, label: string): u.VNode {
     const state = common.getState();
     const filter = state.local.filter;
     const value = filter[key] || '';
 
     const changeCb = (evt: Event) => {
         const value = (evt.target as HTMLInputElement).value;
-        common.setFilterValue(key, (value.length > 0 ? value : null));
+        common.setFilterValue(key, value || null);
     };
 
     return ['input', {
         props: {
             type: 'text',
-            value: value
+            value: value,
+            placeholder: label,
+            title: label
         },
         on: {
             change: changeCb
@@ -323,7 +341,7 @@ function datetimePickerVt(
         ['input', {
             props: {
                 type: 'datetime-local',
-                value: timestampToValue(timestamp)
+                value: (timestamp != null ? timestampToShortString(timestamp) : '')
             },
             on: {
                 change: (evt: Event) => cb(
@@ -332,6 +350,11 @@ function datetimePickerVt(
             }
         }]
     ];
+}
+
+
+function hasExcInfo(entry: common.Entry): boolean {
+    return u.get(['msg', 'data', 'hat@1', 'exc_info'], entry) != null;
 }
 
 
@@ -344,119 +367,81 @@ function valueToString(type: common.ColumnType, value: u.JData): string {
 
     } else if (type == 'timestamp' && u.isNumber(value)) {
         return u.timestampToLocalString(value);
+
+    } else if (type == 'json' && value != null) {
+        return JSON.stringify(value);
     }
 
     return '';
 }
 
 
-export function setColumnWidth(name: common.ColumnName, width: number) {
-    r.change(['local', 'table', 'columns'], u.map((column: common.Column) =>
-        (column.name == name ?
-            u.set('width', width, column) :
-            column
-        )
-    ) as any);
-}
+function setColumnWidth(name: common.ColumnName, width: number) {
+    const columns = common.getState().local.table.columns;
 
-
-function getNextVisibleColumn(column: common.Column): common.Column | null {
-    const state = common.getState();
-    const columns = state.local.table.columns;
-    let index = 0;
-
-    while (index < columns.length && columns[index].name != column.name)
-        index += 1;
-    index += 1;
-
-    while (index < columns.length && !columns[index].visible)
-        index += 1;
-
-    return (index < columns.length ? columns[index] : null);
+    r.set(['local', 'table', 'columns'], columns.map(column =>
+        (column.name == name ? {...column, width: width} : column)
+    ));
 }
 
 
 function selectEntry(entry: common.Entry, multiple: boolean) {
-    r.change(['local', 'selectedEntries'], ((entries: common.Entry[]) => {
-        if (!multiple)
-            return [entry];
+    const selectedEntries = common.getState().local.selectedEntries;
+    const isSelected = selectedEntries.some(i => i.id == entry.id);
 
-        const index = entries.findIndex(i => i.id == entry.id);
-        if (index < 0)
-            return u.append(entry, entries);
+    if (!multiple) {
+        r.set(['local', 'selectedEntries'], [entry]);
 
-        return u.omit(index, entries);
-    }) as any);
+    } else if (isSelected) {
+        r.set(['local', 'selectedEntries'],
+              selectedEntries.filter(i => i.id != entry.id));
+
+    } else {
+        r.set(['local', 'selectedEntries'], [...selectedEntries, entry]);
+    }
 
     focusEntry(entry);
 }
 
 
 function selectRelativeEntries(offset: number, multiple: boolean) {
-    if (offset == 0)
+    const state = common.getState();
+    const entries = state.remote?.entries ?? [];
+    const selectedEntries = state.local.selectedEntries;
+
+    if (entries.length < 1) {
+        r.set(['local', 'selectedEntries'], []);
         return;
+    }
 
-    r.change([], ((state: common.State) => {
-        if (!state.remote)
-            return u.set(['local', 'selectedEntries'], [], state);
+    const selectedIndexes = selectedEntries
+        .map(entry => entries.findIndex(i => i.id == entry.id))
+        .filter(index => index >= 0);
 
-        const entries = state.remote.entries;
-        if (entries.length < 1)
-            return u.set(['local', 'selectedEntries'], [], state);
+    if (selectedIndexes.length < 1) {
+        const entry = entries[offset > 0 ? 0 : entries.length - 1];
+        r.set(['local', 'selectedEntries'],
+              (multiple ? [...selectedEntries, entry] : [entry]));
+        focusEntry(entry);
+        return;
+    }
 
-        let lastIndex: number | null = null;
-        for (const entry of state.local.selectedEntries) {
-            const index = entries.findIndex(i => i.id == entry.id);
-            if (index >= 0) {
-                if (lastIndex == null ||
-                        (offset > 0 && index > lastIndex) ||
-                        (offset < 0 && index < lastIndex))
-                    lastIndex = index;
-            }
-        }
+    const lastIndex = (offset > 0 ?
+        Math.max(...selectedIndexes) :
+        Math.min(...selectedIndexes));
+    const index = Math.min(Math.max(lastIndex + offset, 0), entries.length - 1);
 
-        if (!multiple) {
-            let index = (offset > 0 ? 0 : entries.length - 1);
-            if (lastIndex != null)
-                index = lastIndex + offset;
-            if (index < 0)
-                index = 0;
-            if (index > entries.length - 1)
-                index = entries.length - 1;
-            const entry = entries[index];
-            focusEntry(entry);
-            return u.set(['local', 'selectedEntries'], [entry], state);
-        }
+    if (!multiple) {
+        r.set(['local', 'selectedEntries'], [entries[index]]);
 
-        const indexes = [];
-        if (lastIndex == null) {
-            indexes.push(offset > 0 ? 0 : entries.length - 1);
+    } else {
+        const newEntries = (offset > 0 ?
+            entries.slice(lastIndex + 1, index + 1) :
+            entries.slice(index, lastIndex).reverse());
+        r.set(['local', 'selectedEntries'], [...selectedEntries, ...newEntries]);
+    }
 
-        } else if (offset > 0) {
-            for (let i = lastIndex + 1; i < entries.length && i <= lastIndex + offset; ++i) {
-                indexes.push(i);
-            }
-
-        } else {
-            for (let i = lastIndex - 1; i >= 0 && i >= lastIndex + offset; --i) {
-                indexes.push(i);
-            }
-        }
-
-        if (indexes.length < 1) {
-            focusEntry(entries[lastIndex as number]);
-            return state;
-        }
-
-        focusEntry(entries[indexes.at(-1) as number]);
-        return u.set(
-            ['local', 'selectedEntries'],
-            state.local.selectedEntries.concat(
-                indexes.map(index => entries[index])
-            ),
-            state
-        );
-    }) as any);
+    focusEntry(entries[index]);
 }
 
 
@@ -470,31 +455,15 @@ function focusEntry(entry: common.Entry) {
 
 
 function focusTableBody() {
-    const theadElm = document.querySelector(
-        'body > div.main > div.table > table > thead'
-    ) as HTMLElement | null;
-    if (theadElm)
-        theadElm.focus();
+    const tableElm = document.querySelector('body > .main > .table');
+    if (!tableElm)
+        return;
 
-    const tbodyElm = document.querySelector(
-        'body > div.main > div.table > table > tbody'
-    ) as HTMLElement | null;
+    tableElm.scrollTop = 0;
+
+    const tbodyElm = tableElm.querySelector('tbody');
     if (tbodyElm)
         tbodyElm.focus({preventScroll: true});
-}
-
-
-function timestampToValue(timestamp: number | null): string {
-    if (timestamp == null)
-        return '';
-
-    const date = new Date(timestamp * 1000);
-    const YYYY = String(date.getFullYear()).padStart(4, '0');
-    const mm = String(date.getMonth() + 1).padStart(2, '0');
-    const dd = String(date.getDate()).padStart(2, '0');
-    const HH = String(date.getHours()).padStart(2, '0');
-    const MM = String(date.getMinutes()).padStart(2, '0');
-    return `${YYYY}-${mm}-${dd} ${HH}:${MM}`;
 }
 
 

@@ -1,6 +1,8 @@
-image: python:3.10-bullseye
+image: python:3.14-slim-trixie
 command: |
-    mkdir -p .venv
+    apt update -y
+    apt install -y nodejs npm
+
     python -m venv .venv
     . .venv/bin/activate
 
@@ -12,7 +14,9 @@ command: |
         ln -sfT $pip_cache_src $pip_cache_dst
     fi
 
-    pip install -q -r requirements.pip.dev.txt
+    pip install -q --upgrade pip
+    pip install -q --group dev -e .
 
     doit check
     doit test
+    doit build

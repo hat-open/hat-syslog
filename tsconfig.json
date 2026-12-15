@@ -2,10 +2,10 @@
     "compilerOptions": {
         "target": "es2022",
         "module": "es2022",
-        "allowJs": true,
+        "moduleResolution": "bundler",
         "strict": true,
-        "moduleResolution": "node",
-        "esModuleInterop": true,
+        "erasableSyntaxOnly": true,
+        "verbatimModuleSyntax": true,
         "rootDir": "src_js",
         "outDir": "src_py/hat/syslog/server/ui/script"
     },

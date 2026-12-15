@@ -14,7 +14,7 @@ Developer documentation
         component Backend
         component WebServer
 
-        interface add
+        interface register
         interface query
         interface notify
     }
@@ -32,14 +32,14 @@ Developer documentation
 
     syslog - SyslogServer
     Backend -- Sqlite
-    add - Backend
+    register - Backend
     Backend - query
     Backend - notify
     http - WebServer
     WebServer -- websocket
 
     SyslogHandler --> syslog
-    SyslogServer -> add
+    SyslogServer -> register
     query <- WebServer
     notify -> WebServer
 
@@ -72,9 +72,18 @@ Juggler request/response communication is used for changing filter parameters.
 
 Request data structures are defined by JSON schema
 ``hat-syslog://juggler.yaml#/$defs/request`` (see
-`Juggler JSON Schemas`_).
+`Juggler JSON Schemas`_). Filter's ``max_results`` is limited by server
+(missing value is replaced with server's limit).
 
 In case of successful request execution, response data is ``null``.
+
+
+Backup
+''''''
+
+HTTP ``GET /backup`` returns all stored entries, starting with the newest,
+as newline delimited JSON. Each line contains single entry as defined by JSON
+schema ``hat-syslog://juggler.yaml#/$defs/entry``.
 
 
 Juggler JSON Schemas

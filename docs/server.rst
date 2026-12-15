@@ -5,9 +5,14 @@ Syslog Server is central concentrator for syslog messages. Additionally, it
 provides web user interface for real time monitoring and filtering of log
 messages.
 
-Server supportes multiple syslog listening TCP and/or UDP sockets.
-Communication is based on `RFC 5425`_, `RFC 5426`_, `RFC 6587`_. Once message
-is received, server stores message in predefined database.
+Server listens on one or more :doc:`syslog addresses <address>`. Stream
+connections support both octet counting and non-transparent framing
+(`RFC 6587`_), while each datagram contains single message (`RFC 5426`_).
+TLS addresses (`RFC 5425`_) require server certificate
+(``--syslog-cert-path``) and, optionally, separate private key
+(``--syslog-key-path``). Only messages formatted according to `RFC 5424`_
+are accepted - other messages are discarded. Stream connection is closed if
+received message is larger than ``--syslog-max-msg-size``.
 
 .. image:: img/syslog_server.png
 
@@ -27,20 +32,19 @@ This application is part of `hat-syslog` python package.
 Data backend
 ------------
 
-All incoming syslog messages are stored in single sqlite database. Maximum
-number of syslog messages stored in this database can be configured by
-configuration parameter ``db_high_size`` (value ``0`` represents unlimited
-number of messages). Once number of messages exceed configured limit,
-database cleanup procedure is triggered. During cleanup procedure, oldest
-messages are removed from database until number of messages reaches
-configuration parameter ``db_low_size`` when cleanup procedure stops. Prior
-to message deletion, if configuration parameter ``db_enable_archive``
-is set, new database with unique file name is created and all messages
-scheduled for removal are inserted into newly created database. Archive
-database has got same structure as original database and can be used in place
-of original database for accessing archived syslog messages.
+All received messages are stored in single SQLite database
+(``--db-path``). Once number of messages exceeds ``--db-high-size``, oldest
+messages are deleted until ``--db-low-size`` messages remain
+(``--db-high-size 0`` disables cleanup).
+
+If ``--db-enable-archive`` is set, messages are copied to new archive
+database ``<db-path>.<N>`` prior to deletion (``<N>`` is next number after
+highest existing archive number). Archive database has same structure as
+original database and can be used as ``--db-path`` for accessing archived
+messages.
 
 
-.. _RFC 5425: https://tools.ietf.org/html/rfc5425
-.. _RFC 5426: https://tools.ietf.org/html/rfc5426
-.. _RFC 6587: https://tools.ietf.org/html/rfc6587
+.. _RFC 5424: https://www.rfc-editor.org/info/rfc5424/
+.. _RFC 5425: https://www.rfc-editor.org/info/rfc5425/
+.. _RFC 5426: https://www.rfc-editor.org/info/rfc5426/
+.. _RFC 6587: https://www.rfc-editor.org/info/rfc6587/

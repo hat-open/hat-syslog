@@ -30,7 +30,6 @@ build_dir = Path('build')
 docs_dir = Path('docs')
 node_modules_dir = Path('node_modules')
 pytest_dir = Path('test_pytest')
-schemas_json_dir = Path('schemas_json')
 src_js_dir = Path('src_js')
 src_py_dir = Path('src_py')
 src_static_dir = Path('src_static')
@@ -39,14 +38,12 @@ build_docs_dir = build_dir / 'docs'
 build_py_dir = build_dir / 'py'
 
 ui_dir = src_py_dir / 'hat/syslog/server/ui'
-json_schema_repo_path = src_py_dir / 'hat/syslog/server/json_schema_repo.json'
 
 
 def task_clean_all():
     """Clean all"""
     return {'actions': [(common.rm_rf, [build_dir,
-                                        ui_dir,
-                                        json_schema_repo_path])]}
+                                        ui_dir])]}
 
 
 def task_node_modules():

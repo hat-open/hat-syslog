@@ -1,14 +1,12 @@
 """Backend implementation"""
 
-from collections.abc import Callable
 from pathlib import Path
 import asyncio
 import contextlib
-import itertools
 import logging
+import typing
 
 from hat import aio
-from hat import util
 
 from hat.syslog.server import common
 from hat.syslog.server import database
@@ -17,49 +15,62 @@ from hat.syslog.server import database
 mlog: logging.Logger = logging.getLogger(__name__)
 """Module logger"""
 
-register_delay: float = 0.1
-"""Registration delay in seconds"""
+EntriesCb: typing.TypeAlias = aio.AsyncCallable[[list[common.Entry]], None]
+"""New entries callback"""
 
-register_queue_size: int = 50
-"""Registration queue size"""
-
-register_queue_treshold: int = 10
-"""Registration queue threshold"""
+DeleteCb: typing.TypeAlias = aio.AsyncCallable[[], None]
+"""Delete callback"""
 
 
 async def create_backend(path: Path,
                          low_size: int,
                          high_size: int,
                          enable_archive: bool,
-                         disable_journal: bool
+                         entries_cb: EntriesCb | None = None,
+                         delete_cb: DeleteCb | None = None,
+                         register_delay: float = 0.1,
+                         register_queue_size: int = 1024,
+                         register_queue_threshold: int = 128,
+                         cleanup_max_entries: int = 8192
                          ) -> 'Backend':
     """Create backend"""
-    db = await database.create_database(path, disable_journal)
-    try:
-        first_id = await db.get_first_id()
-        last_id = await db.get_last_id()
-    except BaseException:
-        await aio.uncancellable(db.async_close())
-        raise
-
     backend = Backend()
     backend._path = path
     backend._low_size = low_size
     backend._high_size = high_size
     backend._enable_archive = enable_archive
-    backend._disable_journal = disable_journal
-    backend._db = db
-    backend._first_id = first_id
-    backend._last_id = last_id
-    backend._async_group = aio.Group()
-    backend._change_cbs = util.CallbackRegistry()
+    backend._entries_cb = entries_cb
+    backend._delete_cb = delete_cb
+    backend._register_delay = register_delay
+    backend._register_queue_threshold = register_queue_threshold
+    backend._cleanup_max_entries = cleanup_max_entries
     backend._msg_queue = aio.Queue(register_queue_size)
-    backend._executor = aio.create_executor()
+    backend._msg_queue_event = asyncio.Event()
+    backend._cleanup_event = asyncio.Event()
+    backend._lock = asyncio.Lock()
+    backend._async_group = aio.Group()
 
-    backend._async_group.spawn(aio.call_on_cancel, db.async_close)
-    backend._async_group.spawn(backend._loop)
+    backend._executor = aio.Executor(1, log_exceptions=False)
+    backend.async_group.spawn(aio.call_on_cancel,
+                              backend._executor.async_close)
 
-    mlog.debug('created backend with database %s', path)
+    try:
+        backend._db = await database.create_database(path)
+        backend.async_group.spawn(aio.call_on_cancel, backend._db.async_close)
+
+        backend._first_id = await backend._db.get_first_id()
+        backend._last_id = await backend._db.get_last_id()
+
+        backend.async_group.spawn(backend._process_loop)
+        backend.async_group.spawn(backend._cleanup_loop)
+
+    except BaseException:
+        await aio.uncancellable(backend.async_close())
+        raise
+
+    mlog.debug("backend created (first_id: %s, last_id: %s)",
+               backend._first_id, backend._last_id)
+
     return backend
 
 
@@ -80,33 +91,14 @@ class Backend(aio.Resource):
         """Last entry id"""
         return self._last_id
 
-    def register_change_cb(self,
-                           cb: Callable[[list[common.Entry]], None]
-                           ) -> util.RegisterCallbackHandle:
-        """Register change callback
-
-        Callback is called if `first_id` changes and/or `last_id` changes
-        and/or new entries are available (passed as argument to registered
-        callback).
-
-        """
-        return self._change_cbs.register(cb)
-
     async def register(self,
-                       timestamp: float,
+                       timestamp: common.Timestamp,
                        msg: common.Msg):
-        """Register message
-
-        Registration adds msg to registration queue. If queue is full, wait
-        until message can be successfully added.
-
-        When message is added to empty queue, registration delay timer is
-        started. Once delay timer expires or if number of messages in queue
-        is greater than threshold, all messages are removed from queue and
-        inserted into sqlite database.
-
-        """
+        """Register message"""
         await self._msg_queue.put((timestamp, msg))
+
+        if self._msg_queue.qsize() >= self._register_queue_threshold:
+            self._msg_queue_event.set()
 
     async def query(self,
                     filter: common.Filter
@@ -114,119 +106,120 @@ class Backend(aio.Resource):
         """Query entries"""
         return await self._db.query(filter)
 
-    async def _loop(self):
+    async def _process_loop(self):
         try:
             while True:
                 msgs = await self._get_msgs()
-                await self._process_msgs(msgs)
+
+                entries = await self._add_msgs(msgs)
+
+                if self._entries_cb:
+                    try:
+                        await aio.call(self._entries_cb, entries[::-1])
+
+                    except Exception as e:
+                        mlog.warning("entries callback error: %s",
+                                     e, exc_info=e)
+
+                if self._check_cleanup():
+                    self._cleanup_event.set()
 
         except Exception as e:
-            mlog.warn("backend loop error: %s", e, exc_info=e)
+            mlog.warning("process loop error: %s", e, exc_info=e)
 
         finally:
             self.close()
             self._msg_queue.close()
-            mlog.debug('backend loop closed')
 
-    async def _get_msgs(self):
-        loop = asyncio.get_running_loop()
-        msgs = []
+    async def _cleanup_loop(self):
+        try:
+            while True:
+                while not self._check_cleanup():
+                    self._cleanup_event.clear()
+                    await self._cleanup_event.wait()
 
-        msg = await self._msg_queue.get()
-        msgs.append(msg)
+                mlog.debug("cleanup started (first_id: %s, last_id: %s)",
+                           self._first_id, self._last_id)
 
-        start = loop.time()
-        while True:
-            while not self._msg_queue.empty():
-                msgs.append(self._msg_queue.get_nowait())
-            timeout = register_delay - (loop.time() - start)
-            if timeout <= 0:
-                break
-            if len(msgs) >= register_queue_treshold:
-                break
-            async_group = aio.Group()
-            try:
-                f = async_group.spawn(self._msg_queue.get)
-                await aio.wait_for(asyncio.shield(f), timeout)
-            except asyncio.TimeoutError:
-                break
-            finally:
-                await aio.uncancellable(async_group.async_close())
-                if not f.cancelled():
-                    msgs.append(f.result())
+                await self._cleanup()
+
+                mlog.debug("cleanup finished (first_id: %s, last_id: %s)",
+                           self._first_id, self._last_id)
+
+                if self._delete_cb:
+                    try:
+                        await aio.call(self._delete_cb)
+
+                    except Exception as e:
+                        mlog.warning("delete callback error: %s",
+                                     e, exc_info=e)
+
+        except Exception as e:
+            mlog.warning("cleanup loop error: %s", e, exc_info=e)
+
+        finally:
+            self.close()
+
+    async def _get_msgs(self) -> list[tuple[common.Timestamp, common.Msg]]:
+        msgs = [await self._msg_queue.get()]
+
+        if self._msg_queue.qsize() + 1 < self._register_queue_threshold:
+            with contextlib.suppress(asyncio.TimeoutError):
+                await aio.wait_for(self._msg_queue_event.wait(),
+                                   self._register_delay)
+
+        self._msg_queue_event.clear()
 
         while not self._msg_queue.empty():
             msgs.append(self._msg_queue.get_nowait())
+
         return msgs
 
-    async def _process_msgs(self, msgs):
-        mlog.debug("registering new messages (message count: %s)...",
-                   len(msgs))
-        entries = await self._db.add_msgs(msgs)
-        if not entries:
-            return
-        entries = list(reversed(entries))
+    async def _add_msgs(self,
+                        msgs: list[tuple[common.Timestamp, common.Msg]]
+                        ) -> list[common.Entry]:
+        async with self._lock:
+            entries = await self._db.add(msgs)
 
-        self._last_id = entries[0].id
-        if self._first_id is None:
-            self._first_id = entries[-1].id
+            if self._first_id is None:
+                self._first_id = entries[0].id
+            self._last_id = entries[-1].id
 
-        mlog.debug("backend state changed (first_id: %s; last_id: %s)",
-                   self._first_id, self._last_id)
-        self._change_cbs.notify(entries)
+        return entries
 
-        if self._high_size <= 0:
-            return
-        if self._last_id - self._first_id + 1 <= self._high_size:
-            return
+    async def _cleanup(self):
+        last_id = self._last_id
 
-        mlog.debug("database cleanup starting...")
-        await self._db_cleanup()
+        archive_path = (
+            await self._executor.spawn(_ext_get_new_archive_path, self._path)
+            if self._enable_archive else None)
 
-    async def _db_cleanup(self):
-        first_id = self._last_id - self._low_size + 1
-        if first_id > self._last_id:
-            first_id = None
-        if first_id <= self._first_id:
-            return
+        if archive_path:
+            mlog.debug("archiving entries to %s", archive_path)
 
-        if self._enable_archive:
-            mlog.debug("archiving database entries...")
-            await self._archive_db(first_id)
+        while (self._first_id is not None and
+               last_id - self._first_id + 1 > self._low_size):
+            first_id = min(
+                self._first_id + self._cleanup_max_entries,
+                last_id - self._low_size + 1)
 
-        await self._db.delete(first_id)
-        self._first_id = first_id
-        if self._first_id is None:
-            self._last_id = None
+            async with self._lock:
+                await self._db.delete(first_id, archive_path)
 
-        mlog.debug("backend state changed (first_id: %s; last_id: %s)",
-                   self._first_id, self._last_id)
-        self._change_cbs.notify([])
+                self._first_id = await self._db.get_first_id()
+                if self._first_id is None:
+                    self._last_id = None
 
-    async def _archive_db(self, first_id):
-        archive_path = await self._async_group.spawn(
-            self._executor, _ext_get_new_archive_path, self._path)
-        archive = await database.create_database(
-            archive_path, self._disable_journal)
-        try:
-            entries = await self._db.query(common.Filter(
-                last_id=first_id - 1 if first_id is not None else None))
-            await archive.add_entries(entries)
-        finally:
-            await aio.uncancellable(archive.async_close())
+    def _check_cleanup(self) -> bool:
+        if self._first_id is None or self._high_size <= 0:
+            return False
+
+        size = self._last_id - self._first_id + 1
+        return size > max(self._high_size, self._low_size)
 
 
-def _ext_get_new_archive_path(db_path):
-    last_index = 0
-
-    for i in db_path.parent.glob(db_path.name + '.*'):
-        with contextlib.suppress(ValueError):
-            index = int(i.name.split('.')[-1])
-            if index > last_index:
-                last_index = index
-
-    for i in itertools.count(last_index + 1):
-        new_path = db_path.parent / f"{db_path.name}.{i}"
-        if new_path.exists():
-            continue
-        return new_path
+def _ext_get_new_archive_path(db_path: Path) -> Path:
+    indexes = [int(path.suffix[1:]) for path in db_path.parent.iterdir()
+               if path.stem == db_path.name and path.suffix[1:].isdecimal()]
+    index = max(indexes, default=0) + 1
+    return db_path.with_suffix(f'{db_path.suffix}.{index}')

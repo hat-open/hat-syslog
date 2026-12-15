@@ -4,7 +4,6 @@ import r from '@hat-open/renderer';
 import * as common from './common.js';
 
 import { headerVt } from './header.js';
-import { menuVt } from './menu.js';
 import { tableVt } from './table.js';
 import { detailsVt } from './details.js';
 
@@ -20,11 +19,10 @@ function mainVt(): u.VNode {
     const state = common.getState();
 
     if (!state.remote)
-        return ['div.main'];
+        return ['div.connecting', 'Connecting to server...'];
 
     return ['div.main',
         headerVt(),
-        menuVt(),
         tableVt(),
         detailsVt()
     ];

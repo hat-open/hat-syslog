@@ -6,41 +6,17 @@ import * as common from './common.js';
 
 export function detailsVt(): u.VNodeChild {
     const state = common.getState();
-    const visible = state.local.details.visible;
-
-    return visible ? visibleVt() : hiddenVt();
-}
-
-
-function hiddenVt(): u.VNode {
-    return ['div.details.hidden',
-        ['button', {
-            props: {
-                title: 'Show details',
-            },
-            on: {
-                click: openDetails
-            }},
-            common.icon('dialog-information'),
-            ' Details'
-        ]
-    ];
-}
-
-
-function visibleVt(): u.VNodeChild {
-    const state = common.getState();
+    const entries = state.local.selectedEntries;
     const width = state.local.details.width;
+
+    if (entries.length < 1)
+        return [];
 
     return [
         ['div.details-resizer', {
             on: {
                 mousedown: u.draggerMouseDownHandler(evt => {
-                    const parent = (evt.target as HTMLElement).parentNode;
-                    if (!parent)
-                        return null;
-
-                    const el = parent.querySelector('.details') as HTMLElement | null;
+                    const el = (evt.target as HTMLElement).nextElementSibling;
                     if (!el)
                         return null;
 
@@ -51,7 +27,7 @@ function visibleVt(): u.VNodeChild {
                 })
             }
         }],
-        ['div.details.visible', {
+        ['div.details', {
             props: {
                 style: `width: ${width}px`
             }},
@@ -63,42 +39,37 @@ function visibleVt(): u.VNodeChild {
 
 
 function headerVt(): u.VNode {
-    const state = common.getState();
-    const entries = state.local.selectedEntries;
-
     return ['div.header',
         ['label',
-            common.icon('dialog-information'),
+            common.icon('info-circle'),
             ' Details'
         ],
         ['button', {
             props: {
-                title: 'Copy JSON entry',
-                disabled: entries.length < 1
+                title: 'Copy JSON entry'
             },
             on: {
                 click: copy
             }},
-            common.icon('edit-copy')
+            common.icon('copy')
         ],
         ['button', {
             props: {
-                title: 'Download JSON entry',
-                disabled: entries.length < 1
+                title: 'Download JSON entry'
             },
             on: {
                 click: download
             }},
-            common.icon('browser-download')
+            common.icon('download')
         ],
         ['button', {
             props: {
-                title: 'Close'
+                title: 'Close and clear selection'
             },
             on: {
-                click: closeDetails
+                click: clearSelection
             }},
-            common.icon('window-close')
+            common.icon('x')
         ]
     ];
 }
@@ -108,49 +79,73 @@ function contentVt(): u.VNode {
     const state = common.getState();
     const entries = state.local.selectedEntries;
 
-    return ['div.content', entries.map(entry => {
-        const data = (entry.msg.data ? decodeJson(entry.msg.data) : null);
-        const hatLocation = getHatLocation(u.get('hat@1', data));
-        const hatExcInfo = u.get(['hat@1', 'exc_info'], data);
-        const hatMeta = u.get(['hat@1', 'meta'], data);
+    return ['div.content', entries.map(entryVt)];
+}
 
-        return [
-            ['label.wide.title', `Entry ${entry.id}`],
-            ['label.wide', 'Message:'],
-            ['div.wide', entry.msg.msg || ''],
-            (hatExcInfo  ? [
-                ['label.wide', 'Exception:'],
-                ['pre.wide', String(hatExcInfo)],
-            ] : []),
-            (hatMeta  ? [
-                ['label.wide', 'Meta:'],
-                ['pre.wide', JSON.stringify(decodeJson(String(hatMeta)), null, 2)],
-            ] : []),
-            [
-                ['Timestamp', u.timestampToLocalString(entry.timestamp)],
-                ['Severity', entry.msg.severity],
-                ['Location', hatLocation],
-                ['Msg time', (entry.msg.timestamp != null ?
-                    u.timestampToLocalString(entry.msg.timestamp) :
-                    null
-                )],
-                ['Hostname', entry.msg.hostname],
-                ['App name', entry.msg.app_name],
-                ['Proc ID', entry.msg.procid],
-                ['Message ID', entry.msg.msgid],
-                ['Facility', entry.msg.facility],
-                ['Version', String(entry.msg.version)],
-            ].map(([label, value]) => (value != null ? [
-                ['label', `${label}:`],
-                ['div', {
-                    props: {
-                        title: value
-                    }},
-                    value
-                ]
-            ] : []))
-        ];
-    })];
+
+function entryVt(entry: common.Entry): u.VNode {
+    const data = entry.msg.data ?? {};
+    const hatData = data['hat@1'] ?? null;
+    const hatExcInfo = hatData?.exc_info;
+    const hatMeta = hatData?.meta;
+
+    const otherData = Object.entries(data).filter(([id]) => id != 'hat@1');
+
+    return [`div.entry.severity-${entry.msg.severity.toLowerCase()}`,
+        ['div.title',
+            ['span', `#${entry.id}`],
+            ['span', entry.msg.severity],
+            ['span.timestamp', u.timestampToLocalString(entry.timestamp)]
+        ],
+        ['div.msg', entry.msg.msg || ''],
+        (hatExcInfo ? [
+            ['label', 'Exception'],
+            ['pre', hatExcInfo.split('\n').map(line =>
+                ['div', `${line}\n`]
+            )]
+        ] : []),
+        sectionVt(['label', 'Source'], [
+            ['Hostname', entry.msg.hostname],
+            ['App name', entry.msg.app_name],
+            ['Proc ID', entry.msg.procid],
+            ['Location', getHatLocation(hatData)],
+            ['Thread', hatData?.thread]
+        ]),
+        sectionVt(['label', 'Syslog'], [
+            ['Message ID', entry.msg.msgid],
+            ['Facility', entry.msg.facility],
+            ['Sent', (entry.msg.timestamp != null ?
+                u.timestampToLocalString(entry.msg.timestamp) :
+                null
+            )],
+            ['Version', String(entry.msg.version)]
+        ]),
+        (hatMeta ? [
+            ['label', 'Meta'],
+            ['pre', JSON.stringify(decodeJson(hatMeta), null, 2)]
+        ] : []),
+        otherData.map(([id, params]) =>
+            sectionVt(['label.sd-id', id], Object.entries(params))
+        )
+    ];
+}
+
+
+function sectionVt(
+    title: u.VNode,
+    fields: [string, string | null | undefined][]
+): u.VNodeChild {
+    const visibleFields = fields.filter(([_, value]) => value != null);
+    if (visibleFields.length < 1)
+        return [];
+
+    return [
+        title,
+        ['div.fields', visibleFields.map(([label, value]) => [
+            ['label', label],
+            ['div', value]
+        ])]
+    ];
 }
 
 
@@ -159,7 +154,7 @@ async function copy() {
     const entries = state.local.selectedEntries;
 
     try {
-        await writeClipboard(encodeEntries(entries));
+        await navigator.clipboard.writeText(encodeEntries(entries));
         common.notify('Copied selected entries');
 
     } catch {
@@ -171,58 +166,38 @@ async function copy() {
 async function download() {
     const state = common.getState();
     const entries = state.local.selectedEntries;
-    const blob = new Blob([encodeEntries(entries)], {type: 'text/json'});
-    // TODO file name based on entries
-    const file = new File([blob], `syslog.json`);
+    const blob = new Blob([encodeEntries(entries)], {type: 'application/json'});
+    const file = new File([blob], getDownloadFileName(entries));
     u.saveFile(file);
 }
 
 
-async function writeClipboard(text: string) {
-    const navigator = window.navigator;
-    const permissions = await navigator.permissions.query({name: "clipboard-write"} as any);
+function getDownloadFileName(entries: common.Entry[]): string {
+    const ids = entries.map(entry => entry.id).sort((a, b) => a - b);
+    if (ids.length == 1)
+        return `syslog-${ids[0]}.json`;
 
-    if (permissions.state != "granted" && permissions.state != "prompt")
-        throw new Error('invalid permissions');
-
-    await navigator.clipboard.writeText(text);
+    return `syslog-${ids[0]}-${ids.at(-1)}.json`;
 }
 
 
 function encodeEntries(entries: common.Entry[]): string {
-    const data = entries.map(entry => u.pipe(
-        u.set(['msg', 'data_raw'], entry.msg.data),
-        u.change(['msg', 'data'], data => {
-            if (!u.isString(data))
-                return data;
+    return encodeJson(entries.map(encodeEntry));
+}
 
-            data = decodeJson(data);
-            if (!u.isObject(data))
-                return data;
 
-            if (u.get(['hat@1', 'exc_info'], data))
-                data = u.change(
-                    ['hat@1', 'exc_info'],
-                    value => (u.isString(value) ?
-                        value.split('\n') :
-                        value
-                    )
-                )(data);
+function encodeEntry(entry: common.Entry): u.JData {
+    const hatData = entry.msg.data?.['hat@1'];
+    if (!hatData)
+        return entry;
 
-            if (u.get(['hat@1', 'meta'], data))
-                data = u.change(
-                    ['hat@1', 'meta'],
-                    value => (u.isString(value) ?
-                        decodeJson(value) :
-                        value
-                    )
-                )(data);
+    const encodedHatData: Record<string, u.JData> = {...hatData};
+    if (hatData.exc_info)
+        encodedHatData.exc_info = hatData.exc_info.split('\n');
+    if (hatData.meta)
+        encodedHatData.meta = decodeJson(hatData.meta);
 
-            return data;
-        })
-    )(entry));
-
-    return encodeJson(data);
+    return u.set(['msg', 'data', 'hat@1'], encodedHatData, entry);
 }
 
 
@@ -248,15 +223,14 @@ function getHatLocation(hatData: u.JData): string | null {
     const funcName = u.get('funcName', hatData);
     const lineno = u.get('lineno', hatData);
 
-    return `${name}.${funcName}:${lineno}`;
+    const location = [name, funcName].filter(i => i != null).join('.');
+    if (lineno == null)
+        return location || null;
+
+    return `${location}:${lineno}`;
 }
 
 
-function openDetails() {
-    r.set(['local', 'details', 'visible'], true);
-}
-
-
-function closeDetails() {
-    r.set(['local', 'details', 'visible'], false);
+function clearSelection() {
+    r.set(['local', 'selectedEntries'], []);
 }

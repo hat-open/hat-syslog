@@ -1,80 +1,108 @@
-
 body > .main > .details-resizer {
     grid-area: details-resizer;
+    width: 0.3rem;
+    background-color: var(--color-surface);
     cursor: ew-resize;
-    z-index: 1;
-    flex-shrink: 0;
-    width: 0.4rem;
-    background-color: var(--color-grey-100);
 
     &:hover {
-        background-color: var(--color-grey-200);
+        background-color: var(--color-border);
     }
 }
 
 body > .main > .details {
-    box-shadow: var(--box-shadow-2dp);
     grid-area: details;
-    border-left: 1px solid var(--color-grey-400);
-    z-index: 1;
     display: flex;
     flex-direction: column;
+    overflow: hidden;
+    border-left: 1px solid var(--color-border);
 
-    &.hidden {
-        background-color: var(--color-blue-grey-100);
-        writing-mode: vertical-rl;
-        align-items: flex-start;
-    }
+    & > .header {
+        display: flex;
+        align-items: center;
+        border-bottom: 1px solid var(--color-border);
+        background-color: var(--color-surface);
 
-    &.visible {
-        overflow: hidden;
-        flex-shrink: 0;
-
-        & > .header {
-            display: flex;
-            border-bottom: 1px solid var(--color-grey-400);
-            background-color: var(--color-blue-grey-100);
-            align-items: center;
-
-            & > label {
-                flex-grow: 1;
-                font-weight: 600;
-                padding: 0.2rem;
-            }
-        }
-
-        & > .content {
+        & > label {
             flex-grow: 1;
             padding: 0.2rem;
-            overflow: auto;
-            align-content: start;
-            align-items: start;
-            display: grid;
-            grid-template-columns: max-content 1fr;
-            gap: 0.2rem;
-            font-size: 0.9rem;
-            user-select: text;
+            font-weight: 600;
+        }
+    }
 
-            & > .wide {
-                grid-column: 1 / 3;
+    & > .content {
+        flex-grow: 1;
+        overflow: auto;
+        padding: 0.25rem;
+        font-size: 0.9rem;
+        user-select: text;
+
+        & > .entry {
+            margin-bottom: 0.75rem;
+
+            & > .title {
+                display: flex;
+                align-items: baseline;
+                gap: 0.5rem;
+                padding: 0.15rem 0.3rem;
+                border-radius: 0.2rem;
+                background-color: var(--color-surface-strong);
+                box-shadow: inset 0.2rem 0 0 var(--severity-color, transparent);
+                font-weight: 600;
+
+                & > .timestamp {
+                    margin-left: auto;
+                    color: var(--color-text-secondary);
+                    font-family: var(--font-mono);
+                    font-size: 0.8rem;
+                    font-weight: normal;
+                }
+            }
+
+            & > .msg {
+                margin: 0.35rem 0.1rem;
             }
 
             & > label {
+                display: block;
+                margin-top: 0.5rem;
+                color: var(--color-text-muted);
+                font-size: 0.75rem;
                 font-weight: 600;
+                letter-spacing: 0.04em;
+                text-transform: uppercase;
 
-                &:not(.title) {
-                    color: var(--color-grey-700);
+                &.sd-id {
+                    text-transform: none;
+                }
+            }
+
+            & > .fields {
+                display: grid;
+                grid-template-columns: max-content 1fr;
+                gap: 0.1rem 0.75rem;
+                margin: 0.15rem 0.1rem;
+
+                & > label {
+                    color: var(--color-text-muted);
                 }
 
-                &.title {
-                    margin-top: 0.5rem;
-                    border-bottom: 1px solid var(--color-grey-400);
+                & > div {
+                    overflow-wrap: anywhere;
                 }
             }
 
             & > pre {
-                margin: 0;
+                margin: 0.25rem 0;
+                padding: 0.25rem;
+                border-radius: 0.2rem;
+                background-color: var(--color-surface);
                 white-space: pre-wrap;
+                font-size: 0.85rem;
+
+                & > div {
+                    padding-left: 4ch;
+                    text-indent: -4ch;
+                }
             }
         }
     }

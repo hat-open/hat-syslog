@@ -13,6 +13,7 @@ import appdirs
 from hat import aio
 from hat import json
 
+from hat.syslog.server import common
 from hat.syslog.server.backend import create_backend
 from hat.syslog.server.syslog import create_syslog_server
 from hat.syslog.server.ui import create_web_server
@@ -33,21 +34,24 @@ default_ui_addr: str = 'http://0.0.0.0:23020'
 default_db_path: Path = user_data_dir / 'syslog.db'
 """Default DB file path"""
 
-default_db_low_size: int = int(1e6)
+default_db_low_size: int = 1_000_000
 """Default DB low size count"""
 
-default_db_high_size: int = int(1e7)
+default_db_high_size: int = 10_000_000
 """Default DB high size count"""
 
 default_syslog_addrs: list[str] = ['tcp://0.0.0.0:6514',
                                    'udp://0.0.0.0:6514']
 """Default syslog listening addresses"""
 
+default_syslog_max_msg_size: int = 64 * 1024
+"""Default syslog max message size"""
+
 
 def create_argument_parser() -> argparse.ArgumentParser:
     """Create argument parser"""
     parser = argparse.ArgumentParser(
-        description="Syslog Server listening for TCP and/or UDP messages. "
+        description="Syslog Server listening for syslog messages. "
                     "If listening addresses are not provided, Syslog Server "
                     "listens on 'tcp://0.0.0.0:6514' and "
                     "'udp://0.0.0.0:6514'.")
@@ -76,23 +80,30 @@ def create_argument_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         '--db-high-size', metavar='N', type=int, default=default_db_high_size,
         help=f"number of messages that will trigger database cleanup "
-             f"(default {default_db_high_size})")
+             f"(0 disables cleanup, default {default_db_high_size})")
     parser.add_argument(
         '--db-enable-archive', action='store_true',
         help="should messages, deleted during database cleanup, be kept "
              "in archive files")
     parser.add_argument(
-        '--db-disable-journal', action='store_true',
-        help="disable sqlite journaling")
+        '--syslog-cert-path', metavar='PATH', type=Path, default=None,
+        help="certificate PEM path used in case of tls syslog (can also "
+             "contain private key)")
     parser.add_argument(
-        '--syslog-pem-path', metavar='PATH', type=Path, default=None,
-        help="certificate PEM path used in case of tls syslog")
+        '--syslog-key-path', metavar='PATH', type=Path, default=None,
+        help="private key PEM path used in case of tls syslog")
+    parser.add_argument(
+        '--syslog-max-msg-size', metavar='N', type=int,
+        default=default_syslog_max_msg_size,
+        help=f"maximum syslog message size in bytes "
+             f"(default {default_syslog_max_msg_size})")
     parser.add_argument(
         'syslog_addrs', metavar='ADDR', nargs='*',
         default=default_syslog_addrs,
-        help="syslog listening address formated as <prot>://<host>:<port> "
-             "(<prot> is 'tcp', 'udp' or 'tls'; <host> is host name or IP "
-             "address; <port> is UDP/TCP port)")
+        help="syslog listening address (supported addresses: "
+             "'tcp://<host>:<port>', 'udp://<host>:<port>', 'unix:<path>', "
+             "'unixgram:<path>', 'tcp+tls://<host>:<port>' and "
+             "'unix+tls:<path>')")
     return parser
 
 
@@ -112,12 +123,12 @@ def get_logging_conf(log_level: str,
     return {
         'version': 1,
         'formatters': {
-            'console_formater': {
+            'console_formatter': {
                 'format': '[%(asctime)s %(levelname)s %(name)s] %(message)s'}},
         'handlers': {
             'console_handler': {
                 'class': 'logging.StreamHandler',
-                'formatter': 'console_formater',
+                'formatter': 'console_formatter',
                 'level': log_level}},
         'root': {
             'level': log_level,
@@ -133,20 +144,48 @@ def main():
     parser = create_argument_parser()
     args = parser.parse_args()
 
+    if args.db_low_size < 0:
+        parser.error("--db-low-size can not be negative")
+
+    if args.db_high_size < 0:
+        parser.error("--db-high-size can not be negative")
+
+    if args.db_high_size > 0 and args.db_low_size > args.db_high_size:
+        parser.error("--db-low-size can not be greater than --db-high-size")
+
+    syslog_addrs = []
+    for syslog_addr in args.syslog_addrs:
+        try:
+            syslog_addrs.append(common.parse_address(syslog_addr))
+
+        except ValueError as e:
+            parser.error(f"invalid syslog address '{syslog_addr}': {e}")
+
+    if args.syslog_cert_path is None and any(i.tls for i in syslog_addrs):
+        parser.error("tls syslog address requires --syslog-cert-path")
+
+    if args.syslog_cert_path is None and args.syslog_key_path is not None:
+        parser.error("--syslog-key-path requires --syslog-cert-path")
+
+    if args.syslog_max_msg_size < 1:
+        parser.error("--syslog-max-msg-size must be positive")
+
     logging_conf = get_logging_conf(log_level=args.log_level,
                                     log_access=args.log_access,
                                     log_conf_path=args.log_conf)
     logging.config.dictConfig(logging_conf)
 
     with contextlib.suppress(asyncio.CancelledError):
-        aio.run_asyncio(async_main(ui_addr=args.ui_addr,
-                                   db_path=args.db_path,
-                                   db_low_size=args.db_low_size,
-                                   db_high_size=args.db_high_size,
-                                   db_enable_archive=args.db_enable_archive,
-                                   db_disable_journal=args.db_disable_journal,
-                                   syslog_pem_path=args.syslog_pem_path,
-                                   syslog_addrs=args.syslog_addrs))
+        aio.run_asyncio(async_main(
+            ui_addr=args.ui_addr,
+            db_path=args.db_path,
+            db_low_size=args.db_low_size,
+            db_high_size=args.db_high_size,
+            db_enable_archive=args.db_enable_archive,
+            syslog_cert_path=args.syslog_cert_path,
+            syslog_key_path=args.syslog_key_path,
+            syslog_max_msg_size=args.syslog_max_msg_size,
+            syslog_addrs=syslog_addrs))
 
 
 async def async_main(ui_addr: str,
@@ -154,48 +193,82 @@ async def async_main(ui_addr: str,
                      db_low_size: int,
                      db_high_size: int,
                      db_enable_archive: bool,
-                     db_disable_journal: bool,
-                     syslog_pem_path: Path | None,
-                     syslog_addrs: list[str]):
+                     syslog_cert_path: Path | None,
+                     syslog_key_path: Path | None,
+                     syslog_max_msg_size: int,
+                     syslog_addrs: list[common.Address]):
     """Syslog Server async main"""
-    async_group = aio.Group()
+    backend = None
+    web_server = None
+    syslog_servers = []
+
+    def on_entries(entries):
+        if web_server:
+            web_server.notify_entries(entries)
+
+    def on_delete():
+        if web_server:
+            web_server.notify_delete()
 
     async def on_msg(msg):
         await backend.register(time.time(), msg)
 
-    async def async_close():
-        await async_group.async_close()
-        await asyncio.sleep(0.1)
+    async def on_close():
+        for syslog_server in syslog_servers:
+            await syslog_server.async_close()
+
+        if web_server:
+            await web_server.async_close()
+
+        if backend:
+            await backend.async_close()
+
+    async_group = aio.Group()
+    async_group.spawn(aio.call_on_cancel, on_close)
 
     try:
         mlog.debug("creating backend...")
-        backend = await _create_resource(async_group, create_backend,
-                                         db_path, db_low_size, db_high_size,
-                                         db_enable_archive, db_disable_journal)
+        backend = await create_backend(path=db_path,
+                                       low_size=db_low_size,
+                                       high_size=db_high_size,
+                                       enable_archive=db_enable_archive,
+                                       entries_cb=on_entries,
+                                       delete_cb=on_delete)
+        await _bind_resource(async_group, backend)
 
         mlog.debug("creating web server...")
-        await _create_resource(async_group, create_web_server, ui_addr,
-                               backend)
+        web_server = await create_web_server(addr=ui_addr,
+                                             backend=backend)
+        await _bind_resource(async_group, web_server)
 
         mlog.debug("creating syslog servers...")
         for syslog_addr in syslog_addrs:
-            await _create_resource(async_group, create_syslog_server,
-                                   syslog_addr, on_msg, syslog_pem_path)
+            syslog_server = await create_syslog_server(
+                addr=syslog_addr,
+                msg_cb=on_msg,
+                cert_path=syslog_cert_path,
+                key_path=syslog_key_path,
+                max_msg_size=syslog_max_msg_size)
+            await _bind_resource(async_group, syslog_server)
+
+            syslog_servers.append(syslog_server)
 
         mlog.debug("initialization done")
         await async_group.wait_closing()
 
     finally:
         mlog.debug("closing...")
-        await aio.uncancellable(async_close())
+        await aio.uncancellable(async_group.async_close())
 
 
-async def _create_resource(async_group, fn, *args):
-    resource = await async_group.spawn(fn, *args)
-    async_group.spawn(aio.call_on_cancel, resource.async_close)
-    async_group.spawn(aio.call_on_done, resource.wait_closing(),
-                      async_group.close)
-    return resource
+async def _bind_resource(async_group: aio.Group, resource: aio.Resource):
+    try:
+        async_group.spawn(aio.call_on_done, resource.wait_closing(),
+                          async_group.close)
+
+    except BaseException:
+        await aio.uncancellable(resource.async_close())
+        raise
 
 
 if __name__ == '__main__':
