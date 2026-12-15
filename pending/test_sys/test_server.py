@@ -71,10 +71,9 @@ def server(tmp_path, conf_path, ui_port):
 
 @pytest.fixture
 def logger(syslog_port, server):
-    handler = hat.syslog.handler.SysLogHandler(host='127.0.0.1',
-                                               port=syslog_port,
-                                               comm_type='TCP',
-                                               queue_size=10)
+    handler = hat.syslog.handler.SyslogHandler(
+        addr=f'tcp://127.0.0.1:{syslog_port}',
+        queue_size=10)
     handler.setLevel('DEBUG')
     logger = logging.getLogger(__name__)
     logger.setLevel('DEBUG')

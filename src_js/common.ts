@@ -64,30 +64,30 @@ export type Severity = (typeof severities)[number];
 export type ColumnName = (typeof columnNames)[number];
 
 export type Filter = {
-    max_results: number | null;
-    last_id: number | null;
-    entry_timestamp_from: number | null;
-    entry_timestamp_to: number | null;
-    facility: Facility | null;
-    severity: Severity | null;
-    hostname: string | null;
-    app_name: string | null;
-    procid: string | null;
-    msgid: string | null;
-    msg: string | null;
+    max_results?: number;
+    last_id?: number;
+    entry_timestamp_from?: number;
+    entry_timestamp_to?: number;
+    facility?: Facility;
+    severity?: Severity;
+    hostname?: string;
+    app_name?: string;
+    procid?: string;
+    msgid?: string;
+    msg?: string;
 };
 
 export type Msg = {
-    facility: Facility | null;
-    severity: Severity | null;
+    facility: Facility;
+    severity: Severity;
     version: number;
-    timestamp: number | null;
-    hostname: string | null;
-    app_name: string | null;
-    procid: string | null;
-    msgid: string | null;
-    data: string | null;
-    msg: string | null;
+    timestamp?: number;
+    hostname?: string;
+    app_name?: string;
+    procid?: string;
+    msgid?: string;
+    data?: Record<string, Record<string, string>>;
+    msg?: string;
 };
 
 export type Entry = {
@@ -100,7 +100,7 @@ export type Menu = {
     visible: boolean;
 };
 
-export type ColumnType = 'string' | 'number' | 'timestamp';
+export type ColumnType = 'string' | 'number' | 'timestamp' | 'json';
 
 export type Column = {
     name: ColumnName;
@@ -134,8 +134,8 @@ export type LocalState = {
 export type RemoteState = {
     filter: Filter;
     entries: Entry[];
-    first_id: number | null;
-    last_id: number | null;
+    first_id?: number;
+    last_id?: number;
 };
 
 export type State = {
@@ -147,17 +147,7 @@ export type NavigateDirection = 'first' | 'previous' | 'next';
 
 
 export const defaultFilter: Filter = {
-    max_results: 50,
-    last_id: null,
-    entry_timestamp_from: null,
-    entry_timestamp_to: null,
-    facility: null,
-    severity: null,
-    hostname: null,
-    app_name: null,
-    procid: null,
-    msgid: null,
-    msg: null,
+    max_results: 50
 };
 
 export const defaultMenu: Menu = {
@@ -258,7 +248,7 @@ export const defaultTable: Table = {
         },
         {
             name: 'data',
-            type: 'string',
+            type: 'json',
             label: 'Data',
             path: ['msg', 'data'],
             filter: null,
@@ -331,7 +321,9 @@ export function toggleLive() {
         );
         const pageLastIds = (last_id == null ? [] : [last_id]);
         state = u.change('local', u.pipe(
-            u.set(['filter', 'last_id'], last_id),
+            (last_id == null ?
+                u.omit(['filter', 'last_id']) :
+                u.set(['filter', 'last_id'], last_id)),
             u.set('pageLastIds', pageLastIds)
         ), state);
         const filter = u.get(['local', 'filter'], state) as Filter;
@@ -343,25 +335,32 @@ export function toggleLive() {
 
 export function clearFilter() {
     r.change(['local', 'filter'], filter => {
-        filter = u.pipe(
-            u.set('max_results', u.get('max_results', filter)),
-            u.set('last_id', u.get('last_id', filter)),
-        )(defaultFilter);
-        setRemoteFilter(filter as Filter);
-        return filter;
+        const maxResults = u.get('max_results', filter) as number | undefined;
+        const lastId = u.get('last_id', filter) as number | undefined;
+
+        const newFilter: Filter = {...defaultFilter};
+        if (maxResults != null)
+            newFilter.max_results = maxResults;
+        if (lastId != null)
+            newFilter.last_id = lastId;
+
+        setRemoteFilter(newFilter);
+        return newFilter;
     });
 }
 
 
 function _setFilterValue<Key extends keyof Filter>(
     name: Key,
-    value: Filter[Key]
+    value: Filter[Key] | null
 ) {
     if (name == 'last_id')
         return;
 
     r.change(['local', 'filter'], filter => {
-        filter = u.set(name, value as u.JData, filter);
+        filter = (value == null ?
+            u.omit(name, filter) :
+            u.set(name, value as u.JData, filter));
         setRemoteFilter(filter as Filter);
         return filter;
     });
@@ -369,9 +368,9 @@ function _setFilterValue<Key extends keyof Filter>(
 
 
 export const setFilterValue = u.curry(_setFilterValue) as {
-    <Key extends keyof Filter>(): u.Curried2<Key, Filter[Key], void>;
-    <Key extends keyof Filter>(name: Key): u.Curried1<Filter[Key], void>;
-    <Key extends keyof Filter>(name: Key, value: Filter[Key]): void;
+    <Key extends keyof Filter>(): u.Curried2<Key, Filter[Key] | null, void>;
+    <Key extends keyof Filter>(name: Key): u.Curried1<Filter[Key] | null, void>;
+    <Key extends keyof Filter>(name: Key, value: Filter[Key] | null): void;
 };
 
 
@@ -438,7 +437,7 @@ export function navigate(direction: NavigateDirection) {
 
         } else if (direction == 'next') {
             if (pageLastIds.length < 1) {
-                const last_id = u.get(['remote', 'last_id'], state) as number | null;
+                const last_id = u.get(['remote', 'last_id'], state) as number | undefined;
                 pageLastIds = [last_id || 0];
             }
             const entries = u.get(['remote', 'entries'], state) as Entry[];

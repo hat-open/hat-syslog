@@ -82,9 +82,6 @@ def create_argument_parser() -> argparse.ArgumentParser:
         help="should messages, deleted during database cleanup, be kept "
              "in archive files")
     parser.add_argument(
-        '--db-disable-journal', action='store_true',
-        help="disable sqlite journaling")
-    parser.add_argument(
         '--syslog-pem-path', metavar='PATH', type=Path, default=None,
         help="certificate PEM path used in case of tls syslog")
     parser.add_argument(
@@ -144,7 +141,6 @@ def main():
                                    db_low_size=args.db_low_size,
                                    db_high_size=args.db_high_size,
                                    db_enable_archive=args.db_enable_archive,
-                                   db_disable_journal=args.db_disable_journal,
                                    syslog_pem_path=args.syslog_pem_path,
                                    syslog_addrs=args.syslog_addrs))
 
@@ -154,7 +150,6 @@ async def async_main(ui_addr: str,
                      db_low_size: int,
                      db_high_size: int,
                      db_enable_archive: bool,
-                     db_disable_journal: bool,
                      syslog_pem_path: Path | None,
                      syslog_addrs: list[str]):
     """Syslog Server async main"""
@@ -171,7 +166,7 @@ async def async_main(ui_addr: str,
         mlog.debug("creating backend...")
         backend = await _create_resource(async_group, create_backend,
                                          db_path, db_low_size, db_high_size,
-                                         db_enable_archive, db_disable_journal)
+                                         db_enable_archive)
 
         mlog.debug("creating web server...")
         await _create_resource(async_group, create_web_server, ui_addr,

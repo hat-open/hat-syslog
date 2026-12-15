@@ -30,11 +30,10 @@ register_queue_treshold: int = 10
 async def create_backend(path: Path,
                          low_size: int,
                          high_size: int,
-                         enable_archive: bool,
-                         disable_journal: bool
+                         enable_archive: bool
                          ) -> 'Backend':
     """Create backend"""
-    db = await database.create_database(path, disable_journal)
+    db = await database.create_database(path)
     try:
         first_id = await db.get_first_id()
         last_id = await db.get_last_id()
@@ -47,7 +46,6 @@ async def create_backend(path: Path,
     backend._low_size = low_size
     backend._high_size = high_size
     backend._enable_archive = enable_archive
-    backend._disable_journal = disable_journal
     backend._db = db
     backend._first_id = first_id
     backend._last_id = last_id
@@ -93,7 +91,7 @@ class Backend(aio.Resource):
         return self._change_cbs.register(cb)
 
     async def register(self,
-                       timestamp: float,
+                       timestamp: common.Timestamp,
                        msg: common.Msg):
         """Register message
 
@@ -206,8 +204,7 @@ class Backend(aio.Resource):
     async def _archive_db(self, first_id):
         archive_path = await self._async_group.spawn(
             self._executor, _ext_get_new_archive_path, self._path)
-        archive = await database.create_database(
-            archive_path, self._disable_journal)
+        archive = await database.create_database(archive_path)
         try:
             entries = await self._db.query(common.Filter(
                 last_id=first_id - 1 if first_id is not None else None))

@@ -97,10 +97,9 @@ class WebServer(aio.Resource):
                     entries_json = [encoder.entry_to_json(entry)
                                     for entry in entries]
 
-                    conn.state.set([], {'filter': prev_filter_json,
-                                        'entries': entries_json,
-                                        'first_id': self._backend.first_id,
-                                        'last_id': self._backend.last_id})
+                    conn.state.set([], _create_state(prev_filter_json,
+                                                     entries_json,
+                                                     self._backend))
 
                 while True:
                     entries = await change_queue.get()
@@ -128,10 +127,9 @@ class WebServer(aio.Resource):
                         else:
                             new_entries_json = prev_entries_json
 
-                        conn.state.set([], {'filter': prev_filter_json,
-                                            'entries': new_entries_json,
-                                            'first_id': self._backend.first_id,
-                                            'last_id': self._backend.last_id})
+                        conn.state.set([], _create_state(prev_filter_json,
+                                                         new_entries_json,
+                                                         self._backend))
 
         except Exception as e:
             mlog.error("connection error: %s", e, exc_info=e)
@@ -161,10 +159,9 @@ class WebServer(aio.Resource):
             entries_json = [encoder.entry_to_json(entry) for entry in entries]
 
             self._filters[conn] = new_filter
-            conn.state.set([], {'filter': new_filter_json,
-                                'entries': entries_json,
-                                'first_id': self._backend.first_id,
-                                'last_id': self._backend.last_id})
+            conn.state.set([], _create_state(new_filter_json,
+                                             entries_json,
+                                             self._backend))
 
     async def _backup_handler(self, request):
         response = aiohttp.web.StreamResponse()
@@ -194,6 +191,19 @@ class WebServer(aio.Resource):
         await response.write_eof()
 
         return response
+
+
+def _create_state(filter_json, entries_json, backend):
+    state = {'filter': filter_json,
+             'entries': entries_json}
+
+    if backend.first_id is not None:
+        state['first_id'] = backend.first_id
+
+    if backend.last_id is not None:
+        state['last_id'] = backend.last_id
+
+    return state
 
 
 def _sanitize_filter(f):

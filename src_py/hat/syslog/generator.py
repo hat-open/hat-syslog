@@ -4,9 +4,11 @@ import argparse
 import asyncio
 import contextlib
 import logging.config
+import math
 import sys
 
 from hat import aio
+
 from hat.syslog import common
 
 
@@ -16,18 +18,52 @@ mlog: logging.Logger = logging.getLogger('hat.syslog.generator')
 
 def create_argument_parser() -> argparse.ArgumentParser:
     """Create argument parser"""
-    parser = argparse.ArgumentParser()
+
+    def addr_type(value: str) -> str:
+        try:
+            common.parse_address(value)
+
+        except ValueError as e:
+            raise argparse.ArgumentTypeError(
+                f"invalid address '{value}' ({e})")
+
+        return value
+
+    def number_type(number_cls: type[int] | type[float],
+                    min_value: int | float,
+                    min_inclusive: bool = True):
+
+        def parse(value: str) -> int | float:
+            try:
+                number = number_cls(value)
+                if not math.isfinite(number):
+                    raise ValueError()
+
+            except ValueError:
+                raise argparse.ArgumentTypeError(
+                    f"invalid {number_cls.__name__} value '{value}'")
+
+            if number < min_value or (number == min_value and
+                                      not min_inclusive):
+                op = '>=' if min_inclusive else '>'
+                raise argparse.ArgumentTypeError(
+                    f"invalid value '{value}' (should be {op} {min_value})")
+
+            return number
+
+        return parse
+
+    parser = argparse.ArgumentParser(
+        description=("Supported ADDR formats are 'tcp://<host>:<port>', "
+                     "'udp://<host>:<port>', 'unix:<path>', "
+                     "'unixgram:<path>', 'tcp+tls://<host>:<port>' and "
+                     "'unix+tls:<path>'."))
     parser.add_argument(
-        '--comm-type', choices=[i.name for i in common.CommType],
-        default='TCP', help="communication protocol (default TCP)")
+        '--addr', metavar='ADDR', type=addr_type,
+        default='tcp://127.0.0.1:6514',
+        help="syslog server address (default tcp://127.0.0.1:6514)")
     parser.add_argument(
-        '--host', metavar='HOST', default='127.0.0.1',
-        help="syslog server host name (default 127.0.0.1)")
-    parser.add_argument(
-        '--port', metavar='PORT', type=int, default=6514,
-        help="syslog server port (default 6514)")
-    parser.add_argument(
-        '--count', metavar='N', type=int, default=1,
+        '--count', metavar='N', type=number_type(int, 0), default=1,
         help="number of log messages (default 1)")
     parser.add_argument(
         '--text', metavar='TEXT', default='syslog generator test',
@@ -40,16 +76,19 @@ def create_argument_parser() -> argparse.ArgumentParser:
         '--with-exc', action='store_true',
         help="include exception")
     parser.add_argument(
-        '--queue-size', metavar='N', type=int, default=1024,
+        '--queue-size', metavar='N', type=number_type(int, 1), default=1024,
         help="client's log message queue size (default 1024)")
     parser.add_argument(
-        '--msg-delay', metavar='T', type=float, default=0.01,
+        '--socket-timeout', metavar='T',
+        type=number_type(float, 0, min_inclusive=False), default=5,
+        help="client's socket timeout in seconds (default 5)")
+    parser.add_argument(
+        '--close-timeout', metavar='T', type=number_type(float, 0), default=1,
+        help="client's close timeout in seconds (default 1)")
+    parser.add_argument(
+        '--msg-delay', metavar='T', type=number_type(float, 0), default=0.01,
         help="time delay between message generation in seconds "
              "(default 0.01)")
-    parser.add_argument(
-        '--end-delay', metavar='T', type=float, default=0.5,
-        help="time delay affter all messages have been generated in seconds "
-             "(default 0.5)")
     return parser
 
 
@@ -60,17 +99,14 @@ def main():
 
     logging.config.dictConfig({
         'version': 1,
-        'formatters': {
-            'default': {}},
         'handlers': {
             'syslog': {
                 'class': 'hat.syslog.handler.SyslogHandler',
-                'host': args.host,
-                'port': args.port,
-                'comm_type': args.comm_type,
+                'addr': args.addr,
                 'level': args.level,
-                'formatter': 'default',
-                'queue_size': args.queue_size}},
+                'queue_size': args.queue_size,
+                'socket_timeout': args.socket_timeout,
+                'close_timeout': args.close_timeout}},
         'loggers': {
             'asyncio': {
                 'level': 'INFO'}},
@@ -84,33 +120,24 @@ def main():
                                    text=args.text,
                                    level=getattr(logging, args.level),
                                    with_exc=args.with_exc,
-                                   msg_delay=args.msg_delay,
-                                   end_delay=args.end_delay))
+                                   msg_delay=args.msg_delay))
 
 
 async def async_main(count: int,
                      text: str,
                      level: int,
                      with_exc: bool,
-                     msg_delay: float,
-                     end_delay: float):
+                     msg_delay: float):
     """Async main"""
-    digits_count = _number_of_digits(count)
+    msg_format = f'{{}} {{:0{len(str(count))}}}'
 
     for i in range(count):
-        msg = f'{{}} {{:0{digits_count}}}'.format(text, i)
+        if i > 0:
+            await asyncio.sleep(msg_delay)
+
+        msg = msg_format.format(text, i)
         exc_info = Exception(msg) if with_exc else None
         mlog.log(level, msg, exc_info=exc_info)
-
-        await asyncio.sleep(msg_delay)
-
-    await asyncio.sleep(end_delay)
-
-
-def _number_of_digits(x):
-    if x < 10:
-        return 1
-    return 1 + _number_of_digits(x // 10)
 
 
 if __name__ == '__main__':

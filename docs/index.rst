@@ -18,6 +18,7 @@ Content
 .. toctree::
     :maxdepth: 1
 
+    address
     server
     handler
     generator

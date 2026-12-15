@@ -6,20 +6,21 @@ import typing
 
 from hat.syslog.common import (Facility,
                                Msg,
-                               Severity)
+                               Severity,
+                               Timestamp)
 
 
 class Entry(typing.NamedTuple):
     id: int
-    timestamp: float
+    timestamp: Timestamp
     msg: Msg
 
 
 class Filter(typing.NamedTuple):
     max_results: int | None = None
     last_id: int | None = None
-    entry_timestamp_from: float | None = None
-    entry_timestamp_to: float | None = None
+    entry_timestamp_from: Timestamp | None = None
+    entry_timestamp_to: Timestamp | None = None
     facility: Facility | None = None
     severity: Severity | None = None
     hostname: str | None = None

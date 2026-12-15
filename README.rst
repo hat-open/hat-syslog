@@ -7,12 +7,11 @@
 .. _online documentation: https://hat-syslog.hat-open.com
 .. _git repository: https://github.com/hat-open/hat-syslog.git
 
-.. _RFC 5425: https://tools.ietf.org/html/rfc5425
-.. _RFC 5426: https://tools.ietf.org/html/rfc5426
-.. _RFC 6587: https://tools.ietf.org/html/rfc6587
+.. _RFC 5424: https://www.rfc-editor.org/info/rfc5424/
+.. _RFC 5425: https://www.rfc-editor.org/info/rfc5425/
+.. _RFC 5426: https://www.rfc-editor.org/info/rfc5426/
+.. _RFC 6587: https://www.rfc-editor.org/info/rfc6587/
 
-.. _AUR package: https://aur.archlinux.org/packages/hat-syslog
-.. _GitHub releases: https://github.com/hat-open/hat-syslog/releases
 .. _PyPI project: https://pypi.org/project/hat-syslog
 .. _Docker image: https://hub.docker.com/r/bozokopic/hat-syslog
 
@@ -32,7 +31,7 @@ About
 -----
 
 `hat-syslog` provides server/client tooling based on Syslog logging protocol
-as defined by `RFC 5425`_, `RFC 5426`_ and `RFC 6587`_.
+as defined by `RFC 5424`_, `RFC 5425`_, `RFC 5426`_ and `RFC 6587`_.
 
 This project includes implementations of:
 
@@ -64,26 +63,6 @@ Runtime requirements
 
 Install
 -------
-
-Debian
-''''''
-
-WIP
-
-
-Archlinux
-'''''''''
-
-`hat-syslog` is available as `AUR package`_::
-
-    $ yay -S hat-syslog
-
-
-Windows
-'''''''
-
-Windows distribution, with embedded python, is available at `GitHub releases`_.
-
 
 Python wheel
 ''''''''''''
@@ -137,9 +116,7 @@ Example python logging configuration:
         'handlers': {
             'syslog': {
                 'class': 'hat.syslog.handler.SyslogHandler',
-                'host': '127.0.0.1',
-                'port': 6514,
-                'comm_type': 'TCP',
+                'addr': 'tcp://127.0.0.1:6514',
                 'level': 'DEBUG',
                 'formatter': 'default'}},
         'root': {
@@ -161,13 +138,6 @@ Command `hat-syslog-generator` is used for running Syslog Generator::
     $ hat-syslog-generator
 
 For additional details and command line options see `Syslog Generator`_.
-
-
-Development requirements
-------------------------
-
-* python >=3.10
-* nodejs >=7
 
 
 Build

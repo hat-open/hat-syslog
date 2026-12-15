@@ -41,6 +41,6 @@ database has got same structure as original database and can be used in place
 of original database for accessing archived syslog messages.
 
 
-.. _RFC 5425: https://tools.ietf.org/html/rfc5425
-.. _RFC 5426: https://tools.ietf.org/html/rfc5426
-.. _RFC 6587: https://tools.ietf.org/html/rfc6587
+.. _RFC 5425: https://www.rfc-editor.org/info/rfc5425/
+.. _RFC 5426: https://www.rfc-editor.org/info/rfc5426/
+.. _RFC 6587: https://www.rfc-editor.org/info/rfc6587/
