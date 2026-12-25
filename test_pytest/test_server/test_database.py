@@ -1,6 +1,7 @@
 import datetime
 import os
 import socket
+import sqlite3
 
 import pytest
 
@@ -131,4 +132,52 @@ async def test_delete(db_path, timestamp, create_msg):
     assert first_id == entries[0].id
     assert last_id == entries[-1].id
 
+    await db.async_close()
+
+
+async def test_add_entries(db_path, timestamp, create_msg):
+    archive_path = db_path.with_suffix('.archive.db')
+    db = await hat.syslog.server.database.create_database(
+        archive_path, False)
+
+    msgs = [create_msg() for i in range(10)]
+    entries = [common.Entry(id=10 + i, timestamp=timestamp, msg=msg)
+               for i, msg in enumerate(msgs)]
+    await db.add_entries(entries)
+    await db.async_close()
+
+    db = await hat.syslog.server.database.create_database(
+        archive_path, False)
+    assert await db.get_first_id() == 10
+    assert await db.get_last_id() == 19
+    result = await db.query(common.Filter())
+    assert [entry.id for entry in result] == list(range(19, 9, -1))
+    assert [entry.msg for entry in reversed(result)] == msgs
+    await db.async_close()
+
+
+async def test_add_entries_transaction(db_path, timestamp, create_msg):
+    db = await hat.syslog.server.database.create_database(db_path, False)
+
+    msgs = [create_msg() for i in range(10)]
+    entries = [common.Entry(id=10 + i, timestamp=timestamp, msg=msg)
+               for i, msg in enumerate(msgs)]
+    statements = []
+    await db._async_group.spawn(
+        db._executor, db._conn.set_trace_callback, statements.append)
+    await db.add_entries(entries)
+    await db._async_group.spawn(
+        db._executor, db._conn.set_trace_callback, None)
+    assert statements.count('BEGIN') == 1
+    assert statements.count('COMMIT') == 1
+
+    dup_msgs = [create_msg() for i in range(5)]
+    dup_entries = [common.Entry(id=i, timestamp=timestamp, msg=msg)
+                   for i, msg in enumerate(dup_msgs, start=15)]
+    with pytest.raises(sqlite3.IntegrityError):
+        await db.add_entries(dup_entries)
+    assert await db.get_first_id() == 10
+    assert await db.get_last_id() == 19
+    result = await db.query(common.Filter())
+    assert [entry.id for entry in result] == list(range(19, 9, -1))
     await db.async_close()
