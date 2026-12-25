@@ -55,6 +55,7 @@ async def create_backend(path: Path,
     backend._change_cbs = util.CallbackRegistry()
     backend._msg_queue = aio.Queue(register_queue_size)
     backend._executor = aio.create_executor()
+    backend._cleaning = False
 
     backend._async_group.spawn(aio.call_on_cancel, db.async_close)
     backend._async_group.spawn(backend._loop)
@@ -179,23 +180,36 @@ class Backend(aio.Resource):
             return
         if self._last_id - self._first_id + 1 <= self._high_size:
             return
+        if self._cleaning:
+            return
 
-        mlog.debug("database cleanup starting...")
-        await self._db_cleanup()
+        self._cleaning = True
+        self._async_group.spawn(self._run_cleanup)
+
+    async def _run_cleanup(self):
+        try:
+            mlog.debug("database cleanup starting...")
+            await self._db_cleanup()
+        except Exception as e:
+            mlog.error("database cleanup error: %s", e, exc_info=e)
+        finally:
+            self._cleaning = False
 
     async def _db_cleanup(self):
-        first_id = self._last_id - self._low_size + 1
-        if first_id > self._last_id:
-            first_id = None
-        if first_id <= self._first_id:
+        last_id = self._last_id
+        first_id = self._first_id
+        target_first_id = last_id - self._low_size + 1
+        if target_first_id > last_id:
+            target_first_id = None
+        if target_first_id is not None and target_first_id <= first_id:
             return
 
         if self._enable_archive:
             mlog.debug("archiving database entries...")
-            await self._archive_db(first_id)
+            await self._archive_db(target_first_id)
 
-        await self._db.delete(first_id)
-        self._first_id = first_id
+        await self._db.delete(target_first_id)
+        self._first_id = target_first_id
         if self._first_id is None:
             self._last_id = None
 
