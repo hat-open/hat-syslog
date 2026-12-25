@@ -8,6 +8,7 @@ import itertools
 from hat import aio
 from hat import util
 from hat.syslog.server import common
+from hat.syslog.server import database
 import hat.syslog.server.backend
 
 
@@ -390,5 +391,78 @@ async def test_create_unique_archive(create_backend, create_msg, timestamp,
     assert db_path.with_suffix('.db.2').exists()
     assert db_path.with_suffix('.db.3').exists()
     assert backend.last_id - backend.first_id + 1 == low_size
+
+    await backend.async_close()
+
+
+async def test_cleanup_does_not_block_msgs(create_backend, create_msg,
+                                           timestamp, db_path, monkeypatch):
+    low_size = 2
+    high_size = 4
+    archive_started = asyncio.Event()
+    release_archive = asyncio.Event()
+    orig_archive_db = hat.syslog.server.backend.Backend._archive_db
+
+    async def slow_archive_db(self, first_id):
+        archive_started.set()
+        await release_archive.wait()
+        await orig_archive_db(self, first_id)
+
+    monkeypatch.setattr(hat.syslog.server.backend.Backend,
+                        "_archive_db", slow_archive_db)
+
+    change_queue = aio.Queue()
+    backend = await create_backend(low_size=low_size, high_size=high_size,
+                                   enable_archive=True)
+    backend.register_change_cb(change_queue.put_nowait)
+
+    for _ in range(high_size + 1):
+        await backend.register(timestamp, create_msg())
+
+    await asyncio.wait_for(archive_started.wait(), timeout=2)
+    assert backend.first_id == 1
+
+    for _ in range(3):
+        await backend.register(timestamp, create_msg())
+
+    received_ids = []
+
+    async def collect_new():
+        while len(received_ids) < 8:
+            entries = await change_queue.get()
+            received_ids.extend(e.id for e in entries)
+
+    await asyncio.wait_for(collect_new(), timeout=2)
+    assert sorted(received_ids) == list(range(1, 9))
+    assert backend.first_id == 1
+    assert backend.last_id == 8
+
+    release_archive.set()
+
+    async def wait_idle():
+        while True:
+            await asyncio.sleep(0.02)
+            if not backend._cleaning:
+                await asyncio.sleep(0.05)
+                if not backend._cleaning:
+                    return
+
+    await asyncio.wait_for(wait_idle(), timeout=3)
+
+    live_entries = await backend.query(common.Filter())
+    archive_paths = list(db_path.parent.glob(f'{db_path.name}.*'))
+    archived_ids = []
+    for path in archive_paths:
+        archive = await database.create_database(path, False)
+        try:
+            entries = await archive.query(common.Filter())
+            archived_ids.extend(e.id for e in entries)
+        finally:
+            await archive.async_close()
+
+    all_ids = sorted([e.id for e in live_entries] + archived_ids)
+    assert all_ids == list(range(1, 9))
+    assert set(archived_ids).isdisjoint(e.id for e in live_entries)
+    assert backend.first_id == min(e.id for e in live_entries)
 
     await backend.async_close()
