@@ -181,10 +181,13 @@ class Backend(aio.Resource):
         if self._last_id - self._first_id + 1 <= self._high_size:
             return
 
+        # Set here, before the spawn: a batch that arrives before the task's
+        # first step would pass the check above and start a second task.
         self._cleaning = True
         self._async_group.spawn(self._run_cleanup)
 
     async def _run_cleanup(self):
+        self._cleaning = True
         mlog.debug("database cleanup starting...")
         try:
             await self._db_cleanup()
@@ -194,19 +197,19 @@ class Backend(aio.Resource):
             self._cleaning = False
 
     async def _db_cleanup(self):
-        first_id, last_id = self._first_id, self._last_id
-        target_first_id = last_id - self._low_size + 1
-        if target_first_id > last_id:
-            target_first_id = None
-        if target_first_id is not None and target_first_id <= first_id:
+        snapshot = (self._first_id, self._last_id)
+        first_id = snapshot[1] - self._low_size + 1
+        if first_id > snapshot[1]:
+            first_id = None
+        if first_id is not None and first_id <= snapshot[0]:
             return
 
         if self._enable_archive:
             mlog.debug("archiving database entries...")
-            await self._archive_db(target_first_id)
+            await self._archive_db(first_id)
 
-        await self._db.delete(target_first_id)
-        self._first_id = target_first_id
+        await self._db.delete(first_id)
+        self._first_id = first_id
         if self._first_id is None:
             self._last_id = None
 
