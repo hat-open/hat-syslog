@@ -1,87 +1,72 @@
-
 :root {
     --color-white: #ffffff;
+    --color-black-15: #00000026;
+    --color-black-50: #00000080;
 
-    --color-slate-100: #f1f5f9;
-    --color-slate-200: #e2e8f0;
-    --color-slate-300: #cbd5e1;
-    --color-slate-400: #94a3b8;
-    --color-slate-500: #64748b;
-    --color-slate-600: #475569;
-    --color-slate-700: #334155;
-    --color-slate-800: #1e293b;
-    --color-slate-900: #0f172a;
+    --color-gray-97: #f1f6fc;
+    --color-gray-93: #e3e8ef;
+    --color-gray-87: #d0d5db;
+    --color-gray-77: #b0b5bb;
+    --color-gray-66: #8e9398;
+    --color-gray-54: #6b6f75;
+    --color-gray-44: #4f5358;
+    --color-gray-37: #3c4045;
+    --color-gray-31: #2d3135;
+    --color-gray-28: #26292e;
+    --color-gray-25: #1e2226;
 
-    --color-red-100: #fee2e2;
-    --color-red-300: #fca5a5;
-    --color-red-400: #f87171;
-    --color-red-500: #ef4444;
-    --color-red-600: #dc2626;
-    --color-red-700: #b91c1c;
-    --color-red-800: #991b1b;
-    --color-red-950: #450a0a;
+    --color-red-58: #dc2626;
+    --color-red-51: #b91c1c;
+    --color-red-44: #991b1b;
 
-    --color-amber-100: #fef3c7;
-    --color-amber-500: #f59e0b;
-    --color-amber-700: #b45309;
-    --color-amber-950: #451a03;
+    --color-amber-77: #f59e0b;
+    --color-amber-67: #d97706;
+    --color-amber-56: #b45309;
+    --color-amber-28: #451a03;
 
-    --color-sky-400: #38bdf8;
-    --color-sky-500: #0ea5e9;
-    --color-sky-600: #0284c7;
-    --color-sky-700: #0369a1;
+    --color-sky-95: #e0f2fe;
+    --color-sky-76: #75b9ea;
+    --color-sky-44: #075985;
+    --color-sky-29: #022f45;
 
-    --color-blue-400: #60a5fa;
-    --color-blue-600: #2563eb;
-    --color-blue-700: #1d4ed8;
+    --color-blue-88: #bfdbfe;
+    --color-blue-73: #7da6fb;
+    --color-blue-49: #1d4ed8;
+    --color-blue-35: #253c58;
 
-    --color-indigo-400: #818cf8;
-    --color-indigo-600: #4f46e5;
-
-    --color-emerald-400: #34d399;
-    --color-emerald-600: #059669;
+    --color-emerald-60: #059669;
 }
 
 
 :root {
     color-scheme: light dark;
 
-    --color-background: light-dark(var(--color-white), var(--color-slate-900));
-    --color-surface: light-dark(var(--color-slate-100), var(--color-slate-800));
-    --color-surface-strong: light-dark(var(--color-slate-200), var(--color-slate-700));
-    --color-border: light-dark(var(--color-slate-300), var(--color-slate-600));
-    --color-border-subtle: light-dark(var(--color-slate-200), var(--color-slate-700));
-    --color-row-border: light-dark(var(--color-slate-100), var(--color-slate-800));
+    --color-background: light-dark(var(--color-white), var(--color-gray-25));
+    --color-surface: light-dark(var(--color-gray-97), var(--color-gray-28));
+    --color-surface-strong: light-dark(var(--color-gray-93), var(--color-gray-31));
+    --color-border: light-dark(var(--color-gray-87), var(--color-gray-37));
+    --color-row-selected: light-dark(var(--color-blue-88), var(--color-blue-35));
 
-    --color-text: light-dark(var(--color-slate-800), var(--color-slate-100));
-    --color-text-heading: light-dark(var(--color-slate-700), var(--color-slate-200));
-    --color-text-secondary: light-dark(var(--color-slate-600), var(--color-slate-300));
-    --color-text-muted: light-dark(var(--color-slate-500), var(--color-slate-400));
-    --color-text-warning: light-dark(var(--color-amber-700), var(--color-amber-500));
+    --color-text: light-dark(var(--color-gray-28), var(--color-gray-97));
+    --color-text-heading: light-dark(var(--color-gray-37), var(--color-gray-87));
+    --color-text-secondary: light-dark(var(--color-gray-44), var(--color-gray-77));
+    --color-text-muted: light-dark(var(--color-gray-54), var(--color-gray-66));
+    --color-text-warning: light-dark(var(--color-amber-56), var(--color-amber-77));
 
-    --color-accent: var(--color-blue-600);
-    --color-text-on-accent: var(--color-white);
-    --color-focus: light-dark(var(--color-blue-700), var(--color-blue-400));
-    --color-focus-on-accent: light-dark(var(--color-slate-800), var(--color-slate-100));
+    --color-focus: light-dark(var(--color-blue-49), var(--color-blue-73));
 
-    --color-row-error: light-dark(var(--color-red-100), var(--color-red-950));
-    --color-row-error-strong: light-dark(var(--color-red-800), var(--color-red-300));
-    --color-row-warning: light-dark(var(--color-amber-100), var(--color-amber-950));
+    --color-severity-critical: light-dark(var(--color-red-51), var(--color-red-44));
+    --color-severity-critical-text: var(--color-white);
+    --color-severity-error: light-dark(var(--color-red-58), var(--color-red-51));
+    --color-severity-error-text: var(--color-white);
+    --color-severity-warning: light-dark(var(--color-amber-77), var(--color-amber-67));
+    --color-severity-warning-text: var(--color-amber-28);
+    --color-severity-notice: light-dark(var(--color-sky-95), var(--color-sky-29));
+    --color-severity-notice-text: light-dark(var(--color-sky-44), var(--color-sky-76));
 
-    --color-severity-critical: light-dark(var(--color-red-700), var(--color-red-500));
-    --color-severity-error: light-dark(var(--color-red-600), var(--color-red-400));
-    --color-severity-warning: light-dark(var(--color-amber-700), var(--color-amber-500));
-    --color-severity-notice: light-dark(var(--color-sky-700), var(--color-sky-500));
+    --color-icon-danger: var(--color-red-58);
 
-    --color-icon: light-dark(var(--color-slate-600), var(--color-slate-300));
-    --color-icon-muted: light-dark(var(--color-slate-500), var(--color-slate-400));
-    --color-icon-accent: light-dark(var(--color-sky-600), var(--color-sky-400));
-    --color-icon-copy: light-dark(var(--color-indigo-600), var(--color-indigo-400));
-    --color-icon-download: light-dark(var(--color-emerald-600), var(--color-emerald-400));
-    --color-icon-danger: light-dark(var(--color-red-600), var(--color-red-400));
-
-    --color-indicator-on: light-dark(var(--color-emerald-600), var(--color-emerald-400));
-    --color-indicator-off: light-dark(var(--color-slate-400), var(--color-slate-500));
-    --color-toast-background: light-dark(var(--color-slate-800), var(--color-slate-700));
-    --color-toast-text: light-dark(var(--color-white), var(--color-slate-100));
+    --color-indicator-on: var(--color-emerald-60);
+    --color-indicator-off: light-dark(var(--color-gray-77), var(--color-gray-44));
+    --color-shadow: light-dark(var(--color-black-15), var(--color-black-50));
 }

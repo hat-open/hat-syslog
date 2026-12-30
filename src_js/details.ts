@@ -13,7 +13,7 @@ export function detailsVt(): u.VNodeChild {
         return [];
 
     return [
-        ['div.details-resizer', {
+        ['div.resizer', {
             on: {
                 mousedown: u.draggerMouseDownHandler(evt => {
                     const el = (evt.target as HTMLElement).nextElementSibling;
@@ -49,7 +49,7 @@ function headerVt(): u.VNode {
                 title: 'Copy JSON entry'
             },
             on: {
-                click: copy
+                click: common.copySelectedEntries
             }},
             common.icon('copy')
         ],
@@ -67,7 +67,10 @@ function headerVt(): u.VNode {
                 title: 'Close and clear selection'
             },
             on: {
-                click: clearSelection
+                click: () => {
+                    common.clearSelection();
+                    common.focusTable();
+                }
             }},
             common.icon('x')
         ]
@@ -94,7 +97,7 @@ function entryVt(entry: common.Entry): u.VNode {
     return [`div.entry.severity-${entry.msg.severity.toLowerCase()}`,
         ['div.title',
             ['span', `#${entry.id}`],
-            ['span', entry.msg.severity],
+            ['span.severity', entry.msg.severity],
             ['span.timestamp', u.timestampToLocalString(entry.timestamp)]
         ],
         ['div.msg', entry.msg.msg || ''],
@@ -122,7 +125,7 @@ function entryVt(entry: common.Entry): u.VNode {
         ]),
         (hatMeta ? [
             ['label', 'Meta'],
-            ['pre', JSON.stringify(decodeJson(hatMeta), null, 2)]
+            ['pre', common.encodeJson(common.decodeJson(hatMeta))]
         ] : []),
         otherData.map(([id, params]) =>
             sectionVt(['label.sd-id', id], Object.entries(params))
@@ -149,88 +152,34 @@ function sectionVt(
 }
 
 
-async function copy() {
+function download() {
     const state = common.getState();
     const entries = state.local.selectedEntries;
-
-    try {
-        await navigator.clipboard.writeText(encodeEntries(entries));
-        common.notify('Copied selected entries');
-
-    } catch {
-        common.notify("Couldn't copy selected entries");
-    }
-}
-
-
-async function download() {
-    const state = common.getState();
-    const entries = state.local.selectedEntries;
-    const blob = new Blob([encodeEntries(entries)], {type: 'application/json'});
+    const blob = new Blob([common.encodeEntries(entries)],
+                          {type: 'application/json'});
     const file = new File([blob], getDownloadFileName(entries));
     u.saveFile(file);
 }
 
 
 function getDownloadFileName(entries: common.Entry[]): string {
-    const ids = entries.map(entry => entry.id).sort((a, b) => a - b);
+    const ids = entries.map(entry => entry.id);
     if (ids.length == 1)
         return `syslog-${ids[0]}.json`;
 
-    return `syslog-${ids[0]}-${ids.at(-1)}.json`;
+    return `syslog-${ids.at(-1)}-${ids[0]}.json`;
 }
 
 
-function encodeEntries(entries: common.Entry[]): string {
-    return encodeJson(entries.map(encodeEntry));
-}
-
-
-function encodeEntry(entry: common.Entry): u.JData {
-    const hatData = entry.msg.data?.['hat@1'];
-    if (!hatData)
-        return entry;
-
-    const encodedHatData: Record<string, u.JData> = {...hatData};
-    if (hatData.exc_info)
-        encodedHatData.exc_info = hatData.exc_info.split('\n');
-    if (hatData.meta)
-        encodedHatData.meta = decodeJson(hatData.meta);
-
-    return u.set(['msg', 'data', 'hat@1'], encodedHatData, entry);
-}
-
-
-function decodeJson(text: string): u.JData | null {
-    try {
-        return JSON.parse(text);
-    } catch {
-        return null;
-    }
-}
-
-
-function encodeJson(data: u.JData): string {
-    return JSON.stringify(data, null, 2);
-}
-
-
-function getHatLocation(hatData: u.JData): string | null {
+function getHatLocation(hatData: Record<string, string> | null): string | null {
     if (hatData == null)
         return null;
 
-    const name = u.get('name', hatData);
-    const funcName = u.get('funcName', hatData);
-    const lineno = u.get('lineno', hatData);
-
-    const location = [name, funcName].filter(i => i != null).join('.');
-    if (lineno == null)
+    const location = [hatData.name, hatData.funcName]
+        .filter(i => i != null)
+        .join('.');
+    if (hatData.lineno == null)
         return location || null;
 
-    return `${location}:${lineno}`;
-}
-
-
-function clearSelection() {
-    r.set(['local', 'selectedEntries'], []);
+    return `${location}:${hatData.lineno}`;
 }

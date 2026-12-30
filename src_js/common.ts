@@ -131,6 +131,8 @@ export type LocalState = {
     pageLastIds: number[];
     filter: Filter;
     selectedEntries: Entry[];
+    focusedEntryId: number | null;
+    anchorEntryId: number | null;
 };
 
 export type RemoteState = {
@@ -171,7 +173,7 @@ export const defaultTable: Table = {
             path: 'timestamp',
             filter: null,
             visible: true,
-            width: 13.5,
+            width: 14.5,
             fill: false
         },
         {
@@ -191,7 +193,7 @@ export const defaultTable: Table = {
             path: ['msg', 'severity'],
             filter: 'severity',
             visible: true,
-            width: 6,
+            width: 7.5,
             fill: false
         },
         {
@@ -211,7 +213,7 @@ export const defaultTable: Table = {
             path: ['msg', 'timestamp'],
             filter: null,
             visible: false,
-            width: 13.5,
+            width: 14.5,
             fill: false
         },
         {
@@ -278,7 +280,7 @@ export const defaultTable: Table = {
 };
 
 export const defaultDetails: Details = {
-    width: 400
+    width: 450
 };
 
 export const defaultLocalState: LocalState = {
@@ -286,7 +288,9 @@ export const defaultLocalState: LocalState = {
     details: defaultDetails,
     pageLastIds: [],
     filter: defaultFilter,
-    selectedEntries: []
+    selectedEntries: [],
+    focusedEntryId: null,
+    anchorEntryId: null
 };
 
 export const defaultState: State = {
@@ -302,6 +306,29 @@ export function isColumnName(name: unknown): name is ColumnName {
 
 export function getState(): State {
     return r.get() as State;
+}
+
+
+export function setSelection(
+    entries: Entry[], focusedEntryId: number | null, anchorEntryId: number | null
+) {
+    r.change(['local'], local => ({
+        ...(local as LocalState),
+        selectedEntries: [...entries].sort((a, b) => b.id - a.id),
+        focusedEntryId: focusedEntryId,
+        anchorEntryId: anchorEntryId
+    }));
+}
+
+
+export function clearSelection() {
+    setSelection([], getState().local.focusedEntryId, null);
+}
+
+
+export function focusTable() {
+    document.querySelector<HTMLElement>('body > .main > .table tbody')
+        ?.focus({preventScroll: true});
 }
 
 
@@ -381,8 +408,11 @@ export function moveColumn(name: ColumnName, index: number) {
 
 
 export function canNavigate(direction: NavigateDirection): boolean {
-    const localState = r.get('local') as LocalState;
-    const remoteState = r.get('remote') as RemoteState;
+    const state = getState();
+    const localState = state.local;
+    const remoteState = state.remote;
+    if (!remoteState)
+        return false;
 
     if (direction == 'next') {
         const max_results = remoteState.filter.max_results;
@@ -411,13 +441,13 @@ export function navigate(direction: NavigateDirection) {
     const state = getState();
     let pageLastIds = state.local.pageLastIds;
 
-    if (direction == 'first' && pageLastIds.length > 1) {
+    if (direction == 'first') {
         pageLastIds = [pageLastIds[0]];
 
-    } else if (direction == 'previous' && pageLastIds.length > 1) {
+    } else if (direction == 'previous') {
         pageLastIds = pageLastIds.slice(0, -1);
 
-    } else if (direction == 'next') {
+    } else {
         if (pageLastIds.length < 1)
             pageLastIds = [state.remote?.last_id ?? 0];
 
@@ -447,6 +477,38 @@ export function notify(text: string) {
     root.appendChild(el);
 
     setTimeout(() => el.remove(), 1000);
+}
+
+
+export async function copySelectedEntries() {
+    const entries = getState().local.selectedEntries;
+
+    try {
+        await navigator.clipboard.writeText(encodeEntries(entries));
+        notify('Copied selected entries');
+
+    } catch {
+        notify("Couldn't copy selected entries");
+    }
+}
+
+
+export function encodeEntries(entries: Entry[]): string {
+    return encodeJson(entries.map(encodeEntry));
+}
+
+
+export function decodeJson(text: string): u.JData | null {
+    try {
+        return JSON.parse(text);
+    } catch {
+        return null;
+    }
+}
+
+
+export function encodeJson(data: u.JData): string {
+    return JSON.stringify(data, null, 2);
 }
 
 
@@ -507,6 +569,21 @@ export function getActiveFilters(): ActiveFilter[] {
     }
 
     return activeFilters;
+}
+
+
+function encodeEntry(entry: Entry): u.JData {
+    const hatData = entry.msg.data?.['hat@1'];
+    if (!hatData)
+        return entry;
+
+    const encodedHatData: Record<string, u.JData> = {...hatData};
+    if (hatData.exc_info)
+        encodedHatData.exc_info = hatData.exc_info.split('\n');
+    if (hatData.meta)
+        encodedHatData.meta = decodeJson(hatData.meta);
+
+    return u.set(['msg', 'data', 'hat@1'], encodedHatData, entry);
 }
 
 

@@ -51,7 +51,7 @@ function columnsMenuVt(): u.VNodeChild {
             common.icon('table-options'),
             ' Columns'
         ],
-        ['div#columns.columns', {
+        ['div#columns', {
             attrs: {
                 popover: 'auto'
             },
@@ -79,9 +79,7 @@ function columnsMenuItemVt(
     const state = common.getState();
     const filter = state.local.filter;
 
-    const isFilter = (column.filter ? filter[column.filter] != null : false);
-    const canMoveDown = index < columns.length - 1;
-    const canMoveUp = index > 0;
+    const isFilter = column.filter != null && filter[column.filter] != null;
 
     return ['div', {
         class: {
@@ -126,26 +124,19 @@ function columnsMenuItemVt(
                 ] :
                 [])
         ],
-        ['button', {
+        ([
+            [1, 'chevron-down', 'Move down'],
+            [-1, 'chevron-up', 'Move up']
+        ] as const).map(([offset, icon, title]) => ['button', {
             props: {
-                title: 'Move down',
-                disabled: !canMoveDown
+                title: title,
+                disabled: !(index + offset >= 0 && index + offset < columns.length)
             },
             on: {
-                click: () => common.moveColumn(column.name, index + 1)
+                click: () => common.moveColumn(column.name, index + offset)
             }},
-            common.icon('chevron-down')
-        ],
-        ['button', {
-            props: {
-                title: 'Move up',
-                disabled: !canMoveUp
-            },
-            on: {
-                click: () => common.moveColumn(column.name, index - 1)
-            }},
-            common.icon('chevron-up')
-        ]
+            common.icon(icon)
+        ])
     ];
 }
 
@@ -195,7 +186,7 @@ function activeFiltersVt(): u.VNode {
     const activeFilters = common.getActiveFilters();
 
     return ['div.filters',
-        activeFilters.map(({name, label, value}) => ['label.chip', {
+        activeFilters.map(({name, label, value}) => ['div.chip', {
             props: {
                 title: `${label}: ${value}`,
             }},
@@ -203,7 +194,10 @@ function activeFiltersVt(): u.VNode {
             ['span.value', value],
             ['button', {
                 on: {
-                    click: () => common.setFilterValue(name, null)
+                    click: () => {
+                        common.setFilterValue(name, null);
+                        common.focusTable();
+                    }
                 }},
                 common.icon('x')
             ]
@@ -214,7 +208,10 @@ function activeFiltersVt(): u.VNode {
                     title: 'Clear filters'
                 },
                 on: {
-                    click: common.clearFilter
+                    click: () => {
+                        common.clearFilter();
+                        common.focusTable();
+                    }
                 }},
                 common.icon('trash')
             ] :
@@ -234,7 +231,7 @@ function pageSizeVt(): u.VNodeChild {
             on: {
                 change: (evt: Event) => common.setFilterValue(
                     'max_results',
-                    u.strictParseInt((evt.target as HTMLInputElement).value)
+                    u.strictParseInt((evt.target as HTMLSelectElement).value)
                 )
             }},
             ['20', '50', '100', '200'].map(value => ['option', {
@@ -248,28 +245,31 @@ function pageSizeVt(): u.VNodeChild {
 }
 
 
-function navigationVt(): u.VNodeChild {
+function navigationVt(): u.VNode {
     const state = common.getState();
     const pageLastIds = state.local.pageLastIds;
     const currentPage = (pageLastIds.length > 0 ? pageLastIds.length : 1);
 
-    return [
+    return ['div.navigation',
+        navigationButtonVt('first', 'chevrons-left', 'Newest entries'),
+        navigationButtonVt('previous', 'chevron-left', 'Newer entries'),
         ['label', `Page ${currentPage}`],
-        ['div.navigation',
-            ([
-                ['first', 'chevrons-left', 'Newest entries'],
-                ['previous', 'chevron-left', 'Newer entries'],
-                ['next', 'chevron-right', 'Older entries']
-            ] as const).map(([direction, icon, title]) => ['button', {
-                props: {
-                    disabled: !common.canNavigate(direction),
-                    title: title
-                },
-                on: {
-                    click: () => common.navigate(direction)
-                }},
-                common.icon(icon)
-            ])
-        ]
+        navigationButtonVt('next', 'chevron-right', 'Older entries')
+    ];
+}
+
+
+function navigationButtonVt(
+    direction: common.NavigateDirection, icon: string, title: string
+): u.VNode {
+    return ['button', {
+        props: {
+            disabled: !common.canNavigate(direction),
+            title: title
+        },
+        on: {
+            click: () => common.navigate(direction)
+        }},
+        common.icon(icon)
     ];
 }

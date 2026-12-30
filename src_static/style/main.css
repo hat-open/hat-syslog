@@ -8,12 +8,22 @@
     --font-mono: ui-monospace, monospace;
 }
 
-html, body, button, input, select {
-    font-family: var(--font-sans);
-}
-
 pre {
     font-family: var(--font-mono);
+}
+
+input:not([type=checkbox]), select {
+    box-sizing: border-box;
+    height: 1.6rem;
+    padding: 0 0.3rem;
+    border: 1px solid var(--color-border);
+    border-radius: 0.2rem;
+    background-color: var(--color-background);
+    color: var(--color-text);
+
+    &::placeholder {
+        color: var(--color-text-muted);
+    }
 }
 
 html, body {
@@ -22,8 +32,14 @@ html, body {
     overflow: hidden;
     background-color: var(--color-background);
     color: var(--color-text);
+    font-family: var(--font-sans);
+    font-size: 1rem;
     user-select: none;
     cursor: default;
+}
+
+button, input, select {
+    font: inherit;
 }
 
 button {
@@ -35,7 +51,6 @@ button {
     border-radius: 0.25rem;
     background-color: transparent;
     color: inherit;
-    font-size: 1rem;
 
     &:hover:not(:disabled) {
         border-color: var(--color-border);
@@ -53,23 +68,33 @@ button {
     border: 1px solid var(--color-border);
     border-radius: 0.25rem;
     background-color: var(--color-background);
-    box-shadow: 0 4px 12px rgb(0 0 0 / 0.15);
+    box-shadow: 0 4px 12px var(--color-shadow);
+}
+
+.resizer {
+    flex-shrink: 0;
+    width: 0.3rem;
+    cursor: ew-resize;
 }
 
 .severity-emergency, .severity-alert, .severity-critical {
-    --severity-color: var(--color-severity-critical);
+    --severity-background: var(--color-severity-critical);
+    --severity-text: var(--color-severity-critical-text);
 }
 
 .severity-error {
-    --severity-color: var(--color-severity-error);
+    --severity-background: var(--color-severity-error);
+    --severity-text: var(--color-severity-error-text);
 }
 
 .severity-warning {
-    --severity-color: var(--color-severity-warning);
+    --severity-background: var(--color-severity-warning);
+    --severity-text: var(--color-severity-warning-text);
 }
 
 .severity-notice {
-    --severity-color: var(--color-severity-notice);
+    --severity-background: var(--color-severity-notice);
+    --severity-text: var(--color-severity-notice-text);
 }
 
 .icon {
@@ -77,31 +102,13 @@ button {
     width: 1.2em;
     height: 1.2em;
     vertical-align: middle;
-    background-color: var(--color-icon);
+    background-color: var(--color-text-secondary);
     mask-size: contain;
     mask-repeat: no-repeat;
     mask-position: center;
 
-    &.icon-info-circle, &.icon-refresh, &.icon-arrow-bar-to-up,
-    &.icon-arrow-bar-to-down, &.icon-chevrons-left, &.icon-chevron-left,
-    &.icon-chevron-right {
-        background-color: var(--color-icon-accent);
-    }
-
-    &.icon-copy {
-        background-color: var(--color-icon-copy);
-    }
-
-    &.icon-download {
-        background-color: var(--color-icon-download);
-    }
-
-    &.icon-trash, &.icon-bug {
+    &.icon-trash {
         background-color: var(--color-icon-danger);
-    }
-
-    &.icon-x {
-        background-color: var(--color-icon-muted);
     }
 }
 
@@ -135,7 +142,7 @@ body > .notifications {
         margin: 0 0.5rem 0.5rem 0;
         padding: 0.5rem 0.75rem;
         border-radius: 0.25rem;
-        background-color: var(--color-toast-background);
-        color: var(--color-toast-text);
+        background-color: var(--color-text);
+        color: var(--color-background);
     }
 }

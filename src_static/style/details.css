@@ -1,8 +1,6 @@
-body > .main > .details-resizer {
+body > .main > .resizer {
     grid-area: details-resizer;
-    width: 0.3rem;
     background-color: var(--color-surface);
-    cursor: ew-resize;
 
     &:hover {
         background-color: var(--color-border);
@@ -19,12 +17,18 @@ body > .main > .details {
     & > .header {
         display: flex;
         align-items: center;
+        flex-shrink: 0;
+        gap: 0.15rem;
+        height: 2.1rem;
+        padding: 0 0.25rem 0 0.5rem;
         border-bottom: 1px solid var(--color-border);
         background-color: var(--color-surface);
 
         & > label {
             flex-grow: 1;
-            padding: 0.2rem;
+            display: flex;
+            align-items: center;
+            gap: 0.35rem;
             font-weight: 600;
         }
     }
@@ -32,41 +36,51 @@ body > .main > .details {
     & > .content {
         flex-grow: 1;
         overflow: auto;
-        padding: 0.25rem;
-        font-size: 0.9rem;
+        padding: 0.5rem;
+        line-height: 1.4;
         user-select: text;
 
         & > .entry {
-            margin-bottom: 0.75rem;
+            margin-bottom: 1.25rem;
 
             & > .title {
                 display: flex;
                 align-items: baseline;
-                gap: 0.5rem;
-                padding: 0.15rem 0.3rem;
-                border-radius: 0.2rem;
+                gap: 0.75rem;
+                padding: 0.3rem 0.5rem 0.3rem 0.65rem;
+                border-radius: 0.25rem;
                 background-color: var(--color-surface-strong);
-                box-shadow: inset 0.2rem 0 0 var(--severity-color, transparent);
+                box-shadow: inset 0.25rem 0 0 var(--severity-background, transparent);
+                overflow: hidden;
+                white-space: nowrap;
                 font-weight: 600;
+
+                & > .severity {
+                    min-width: 0;
+                    overflow: hidden;
+                    text-overflow: ellipsis;
+                }
 
                 & > .timestamp {
                     margin-left: auto;
                     color: var(--color-text-secondary);
-                    font-family: var(--font-mono);
-                    font-size: 0.8rem;
                     font-weight: normal;
+                    font-variant-numeric: tabular-nums;
                 }
             }
 
+            &.severity-notice > .title {
+                box-shadow: inset 0.25rem 0 0 var(--severity-text);
+            }
+
             & > .msg {
-                margin: 0.35rem 0.1rem;
+                margin: 0.5rem 0.15rem;
             }
 
             & > label {
                 display: block;
-                margin-top: 0.5rem;
+                margin: 0.85rem 0.15rem 0.2rem;
                 color: var(--color-text-muted);
-                font-size: 0.75rem;
                 font-weight: 600;
                 letter-spacing: 0.04em;
                 text-transform: uppercase;
@@ -79,8 +93,8 @@ body > .main > .details {
             & > .fields {
                 display: grid;
                 grid-template-columns: max-content 1fr;
-                gap: 0.1rem 0.75rem;
-                margin: 0.15rem 0.1rem;
+                gap: 0.2rem 1rem;
+                margin: 0 0.15rem;
 
                 & > label {
                     color: var(--color-text-muted);
@@ -92,12 +106,11 @@ body > .main > .details {
             }
 
             & > pre {
-                margin: 0.25rem 0;
-                padding: 0.25rem;
-                border-radius: 0.2rem;
+                margin: 0;
+                padding: 0.5rem 0.65rem;
+                border-radius: 0.25rem;
                 background-color: var(--color-surface);
                 white-space: pre-wrap;
-                font-size: 0.85rem;
 
                 & > div {
                     padding-left: 4ch;
